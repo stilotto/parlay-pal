@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Parlay Pal</title>
 <meta name="description" content="Track your bets live: hit chances, payouts and the sweat.">
-<meta name="theme-color" content="#0c0a1a">
+<meta name="theme-color" content="#c4204f">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -15,28 +15,37 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@800;900&family=Figtree:wght@500;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="app">
-  <header class="top">
-    <div class="brand">
-      <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
-        <defs><linearGradient id="mg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#ff4f9a"/><stop offset=".55" stop-color="#ffb23f"/><stop offset="1" stop-color="#2ee59d"/></linearGradient></defs>
-        <rect x="6" y="10" width="52" height="44" rx="12" fill="#1c1838" stroke="url(#mg)" stroke-width="3"/>
-        <path d="M16 44 Q30 8 48 30" fill="none" stroke="url(#mg)" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="1 7"/>
-        <circle cx="48" cy="30" r="6" fill="#ffb23f"/><circle cx="16" cy="44" r="3.5" fill="#ff4f9a"/>
-      </svg>
+  <section class="hero" aria-label="Open bets">
+    <svg class="scene" viewBox="0 0 560 300" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b3164c"/><stop offset=".55" stop-color="#f0503c"/><stop offset="1" stop-color="#ffb03a"/></linearGradient>
+        <linearGradient id="beam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff3c4" stop-opacity=".55"/><stop offset="1" stop-color="#fff3c4" stop-opacity="0"/></linearGradient>
+      </defs>
+      <rect width="560" height="300" fill="url(#sky)"/>
+      <circle cx="280" cy="236" r="92" fill="#ffd257"/>
+      <g fill="#ff8a4c" opacity=".55"><path d="M-10 92q34-26 66-8q22-26 54-6q30-4 34 18H-10z"/><path d="M414 64q24-22 50-6q24-20 48 0q34-2 40 20H410z"/></g>
+      <path d="M0 214Q280 150 560 214V300H0z" fill="#9c2148"/>
+      <path d="M0 232Q280 176 560 232V300H0z" fill="#7a1840"/>
+      <path d="M0 252Q280 202 560 252V300H0z" fill="#571034"/>
+      <g class="crowd" fill="none" stroke-width="5" stroke-linecap="round" stroke-dasharray="0 13">
+        <path d="M0 224Q280 162 560 224" stroke="#ffcf5a"/><path d="M4 242Q280 188 560 242" stroke="#ff7f9d"/><path d="M0 262Q280 214 560 262" stroke="#ffe9c9"/>
+      </g>
+      <g class="beams" fill="url(#beam)"><path d="M96 104L-40 300H170z"/><path d="M464 104L390 300H600z"/></g>
+      <g fill="#3d0a28"><path d="M92 110h8l4 190H88zM460 110h8l4 190h-16z"/><rect x="66" y="84" width="60" height="32" rx="4"/><rect x="434" y="84" width="60" height="32" rx="4"/></g>
+      <g class="lamps" fill="#fff6cf"><circle cx="78" cy="93" r="5"/><circle cx="96" cy="93" r="5"/><circle cx="114" cy="93" r="5"/><circle cx="78" cy="107" r="5"/><circle cx="96" cy="107" r="5"/><circle cx="114" cy="107" r="5"/><circle cx="446" cy="93" r="5"/><circle cx="464" cy="93" r="5"/><circle cx="482" cy="93" r="5"/><circle cx="446" cy="107" r="5"/><circle cx="464" cy="107" r="5"/><circle cx="482" cy="107" r="5"/></g>
+    </svg>
+    <svg class="flyer" viewBox="0 0 64 48" aria-hidden="true"><path d="M2 22L62 2 40 46 28 30z" fill="#fff"/><path d="M62 2L28 30 24 44 20 26z" fill="#ffd0c2"/><path d="M28 30L24 44 34 38z" fill="#e88d80"/></svg>
+    <header class="top">
       <div><h1>Parlay Pal</h1><p id="hello">Alley's board</p></div>
-    </div>
-    <button id="menuBtn" class="icon-btn" aria-label="Settings">⚙</button>
-  </header>
-
-  <section class="summary" aria-label="Open bets">
-    <div class="tile"><span>Riding</span><b data-k="risk">$0</b></div>
-    <div class="tile"><span>Could win</span><b data-k="pot">$0</b></div>
-    <div class="tile hot"><span>Expected</span><b data-k="ev">$0</b></div>
+      <button id="menuBtn" class="icon-btn" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h9M18 7h3M3 17h3M12 17h9" /><circle cx="15" cy="7" r="3"/><circle cx="9" cy="17" r="3"/></svg></button>
+    </header>
+    <div class="jackpot"><span>Could win</span><b data-k="pot">$0</b></div>
+    <div class="score"><div><span>Riding</span><b data-k="risk">$0</b></div><div><span>Expected profit</span><b data-k="ev">$0</b></div></div>
   </section>
 
   <nav class="tabs" aria-label="Bets">
@@ -54,6 +63,7 @@
 <button class="fab" id="newBet"><span>+</span> New bet</button>
 <div class="sheet" id="sheet" hidden><div class="sheet-scrim"></div><div class="sheet-panel" role="dialog" aria-modal="true" aria-label="Bet builder"></div></div>
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="win" hidden><div class="rays"></div><div class="wm"><span>Cashed!</span><b></b><small>Tap to keep sweating</small></div></div>
 <canvas id="fx" aria-hidden="true"></canvas>
 <script type="module" src="js/app.js"></script>
 </body>

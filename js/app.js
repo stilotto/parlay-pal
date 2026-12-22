@@ -2,17 +2,17 @@
 import { S, load, save, exportJSON, importJSON } from './store.js';
 import { LEAGUES, MOCK, statDef, scoreboard, summary } from './espn.js';
 import { evalSlip, fmtOdds, money, elapsed } from './model.js';
-import { openBuilder, legLabel, logo, face } from './entry.js';
+import { openBuilder, legLabel, logo, face, teamColor } from './entry.js';
 import { esc, $, tween, confetti, burstAt, toast, openSheet, closeSheet, reduced } from './fx.js';
 
 load();
 const evs = new Map(); // "lg:id" → merged event (scoreboard + summary)
 const evKey = l => l.lg + ':' + l.eventId;
 const getEv = l => (l.kind === 'custom' || !l.eventId ? null : evs.get(evKey(l)) || null);
-let tab = 'live', results = new Map(), firstPaint = true;
+let tab = 'live', results = new Map(), firstPaint = true, autoTab = true; // autoTab: open on Live if anything is live
 
 const pct = p => (p < 0.01 && p > 0 ? '<1%' : p > 0.99 && p < 1 ? '>99%' : Math.round(p * 100) + '%');
-const hue = p => Math.round(350 + Math.min(1, p * 1.6) * 140) % 360; // pink → gold → green
+const heat = p => (p >= 0.6 ? 3 : p >= 0.3 ? 2 : p >= 0.1 ? 1 : 0); // blue → pink → orange → yellow
 const kickoff = iso => {
   const d = new Date(iso), t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
@@ -57,6 +57,7 @@ async function refresh() {
     }));
   } finally { busy = false; }
   paint();
+  autoTab = false;
   schedule();
 }
 function schedule() {
@@ -108,9 +109,11 @@ function paint() {
   tween(evEl, ev, v => money(v, true));
   evEl.className = ev >= 0 ? 'pos' : 'neg';
 
+  document.body.classList.toggle('lit', open.some(s => s.legs.some(l => getEv(l)?.state === 'in')));
+
   const groups = { live: [], upcoming: [], settled: [] };
   for (const s of S.slips) groups[bucket(s, results.get(s.id))].push(s);
-  if (firstPaint && !groups.live.length && groups.upcoming.length) tab = 'upcoming';
+  if (autoTab) tab = groups.live.length || !groups.upcoming.length ? 'live' : 'upcoming';
   document.querySelectorAll('.tabs button').forEach(b => {
     b.classList.toggle('on', b.dataset.tab === tab);
     b.querySelector('i').textContent = groups[b.dataset.tab].length || '';
@@ -133,13 +136,9 @@ function paint() {
     update(el, s, s.result ? null : results.get(s.id), prev.get(s.id), fresh);
   }
   $('#empty').hidden = list.length > 0;
-  $('#empty').innerHTML = tab === 'live' ? `Nothing live right now.<br><small>Tap <b>New bet</b> to add one.</small>`
-    : tab === 'upcoming' ? `No upcoming bets.<br><small>Tap <b>New bet</b> to add one.</small>` : `No settled bets yet.`;
-  for (const s of celebrate) {
-    const el = board.querySelector(`.slip[data-id="${s.id}"]`);
-    toast(`💰 Cashed! ${money(s.result.payout)}`);
-    if (el) { const r = el.getBoundingClientRect(); confetti(r.left + r.width / 2, r.top + 40, 180); } else confetti();
-  }
+  $('#empty').innerHTML = PLANE + (tab === 'live' ? '<b>Nothing in the air</b>Live bets land here once a game kicks off.'
+    : tab === 'upcoming' ? '<b>No bets waiting</b>Tap New bet to line one up.' : '<b>No results yet</b>Finished bets show up here.');
+  if (celebrate.length) winScreen(celebrate.reduce((a, s) => a + s.result.payout, 0));
   firstPaint = false;
 }
 const firstStart = s => Math.min(...s.legs.map(l => +new Date(l.date) || Infinity));
@@ -155,49 +154,101 @@ function season(list) {
   return el;
 }
 
-const C = 2 * Math.PI * 30;
+const PLANE = '<svg class="pp" viewBox="0 0 64 48" aria-hidden="true"><path d="M2 22L62 2 40 46 28 30z" fill="#fff"/><path d="M62 2L28 30 24 44 20 26z" fill="#d9d3e0"/><path d="M28 30L24 44 34 38z" fill="#a59bb0"/></svg>';
+
+let winT;
+function winScreen(total) {
+  if (reduced) return toast(`Cashed ${money(total)}`);
+  const w = $('#win'), b = w.querySelector('b');
+  w.hidden = false;
+  b.dataset.v = 0;
+  tween(b, total, v => money(v), 1400);
+  const boom = (x, y) => confetti(innerWidth * x, innerHeight * y, 110, 1.2);
+  boom(0.5, 0.4); setTimeout(() => boom(0.15, 0.5), 350); setTimeout(() => boom(0.85, 0.5), 700);
+  clearTimeout(winT);
+  winT = setTimeout(() => { w.hidden = true; }, 5000);
+}
+$('#win').addEventListener('click', () => { clearTimeout(winT); $('#win').hidden = true; });
+
+// The flight path: a curve from the stake to the payout. The plane sits at the hit chance.
+const Q = [[14, 72], [170, -34], [304, 30]];
+const FLIGHT = `M${Q[0]} Q${Q[1]} ${Q[2]}`;
+const TRAIL = 40;
+function placePlane(el, t) {
+  const at = (i, u) => (1 - u) ** 2 * Q[0][i] + 2 * (1 - u) * u * Q[1][i] + u * u * Q[2][i];
+  const d = i => 2 * (1 - t) * (Q[1][i] - Q[0][i]) + 2 * t * (Q[2][i] - Q[1][i]);
+  el.querySelector('.plane').setAttribute('transform', `translate(${at(0, t)} ${at(1, t)}) rotate(${Math.atan2(d(1), d(0)) * 180 / Math.PI})`);
+  const pts = [];
+  for (let k = 0; k <= TRAIL; k++) pts.push(at(0, t * k / TRAIL).toFixed(1) + ' ' + at(1, t * k / TRAIL).toFixed(1));
+  el.querySelector('.done').setAttribute('d', 'M' + pts.join('L'));
+}
+function fly(el, to) {
+  const from = el._t ?? 0;
+  el._t = to;
+  cancelAnimationFrame(el._fly);
+  if (reduced || from === to) return placePlane(el, to);
+  placePlane(el, from);
+  const t0 = performance.now();
+  const step = n => {
+    const k = Math.min(1, (n - t0) / 1300), e = 1 - (1 - k) ** 3;
+    placePlane(el, from + (to - from) * e);
+    if (k < 1) el._fly = requestAnimationFrame(step);
+  };
+  el._fly = requestAnimationFrame(step);
+}
 function card(s) {
   const el = document.createElement('article');
   el.className = 'slip';
   el.dataset.id = s.id;
-  el.innerHTML = `<div class="slip-top">
-      <div class="ring"><svg viewBox="0 0 72 72" aria-hidden="true"><circle class="trk" cx="36" cy="36" r="30"/><circle class="arc" cx="36" cy="36" r="30" stroke-dasharray="${C}" stroke-dashoffset="${C}"/></svg><b class="pct">—</b><small>to hit</small></div>
-      <div class="slip-h"><div class="kind"></div><div class="pay"><span class="stake"></span><i>→</i><b class="payout"></b></div><div class="evl"></div></div>
-      <button class="more" data-act="slip" aria-label="Bet options">⋯</button></div>
+  el.innerHTML = `<div class="stub">
+      <div class="st-top"><span class="kind"></span><span class="badge" hidden>Kamikaze</span><button class="more" data-act="slip" aria-label="Bet options">⋯</button></div>
+      <svg class="flight" viewBox="0 0 320 84" aria-hidden="true"><path class="path" d="${FLIGHT}"/><path class="done"/>
+        <circle class="t1" cx="304" cy="30" r="11"/><circle class="t2" cx="304" cy="30" r="5"/>
+        <g class="plane"><g class="bob"><path d="M-17 -9L19 0 -17 11 -10 1z" fill="#fff"/><path d="M19 0L-10 1 -17 11z" fill="#1d1026" opacity=".28"/></g></g></svg>
+      <div class="nums"><div class="chance"><b class="pct"></b><small></small><i class="delta"></i></div>
+        <div class="pay"><b class="payout"></b><small class="stake"></small></div></div>
+      <div class="evl"></div><div class="stamp" hidden></div></div>
     <ol class="legs"></ol>`;
   return el;
 }
+const STAMP = { won: 'Cashed', lost: 'Busted', void: 'Push', cashed: 'Cashed out' };
 function update(el, s, r, prev, fresh) {
   const res = s.result;
   const status = res ? res.status : r.status;
-  const p = res ? (res.status === 'won' || res.status === 'void' || res.status === 'cashed' ? 1 : 0) : r.p;
+  const p = res ? (res.status === 'lost' ? 0 : 1) : r.p;
+  const wasOpen = el.dataset.state === 'open';
   el.dataset.state = status;
+  el.dataset.heat = heat(p);
   const n = s.legs.length;
-  el.querySelector('.kind').textContent = `${n > 1 ? n + '-leg parlay' : 'Single'} · ${fmtOdds(s.odds)}`;
-  el.querySelector('.stake').textContent = money(s.stake);
+  el.querySelector('.kind').textContent = `${n > 1 ? n + '-leg parlay' : 'Single'} ${fmtOdds(s.odds)}`;
+  el.querySelector('.badge').hidden = !(n >= 3 && s.odds >= 1000);
+  el.querySelector('.stake').textContent = `${money(s.stake)} ${res?.status === 'lost' ? 'could have won' : res ? 'paid' : 'wins'}`;
   const po = el.querySelector('.payout');
   tween(po, res ? (res.status === 'lost' ? res.potential ?? 0 : res.payout) : r.payout, v => money(v));
-  po.classList.toggle('struck', res?.status === 'lost');
-  el.querySelector('.ring small').hidden = !!res || status !== 'open';
+  po.classList.toggle('long', money(res?.potential ?? res?.payout ?? r?.payout ?? 0).length > 6);
   const evl = el.querySelector('.evl');
   if (res) {
-    const net = res.payout - s.stake;
-    evl.innerHTML = `<b class="${net >= 0 ? 'pos' : 'neg'}">${res.status === 'won' ? 'Won' : res.status === 'lost' ? 'Lost' : res.status === 'cashed' ? 'Cashed out' : 'Push'} ${money(net, true)}</b> · ${new Date(res.at).toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
+    evl.innerHTML = `<b>${money(res.payout - s.stake, true)}</b> on ${new Date(res.at).toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
   } else {
-    evl.innerHTML = `Expected <b class="${r.ev >= 0 ? 'pos' : 'neg'}"></b>`;
+    if (!evl.querySelector('b')) evl.innerHTML = 'Expected profit <b></b>';
     tween(evl.querySelector('b'), r.ev, v => money(v, true));
   }
-  // Ring.
-  const ring = el.querySelector('.ring');
-  ring.style.setProperty('--h', status === 'lost' ? 350 : hue(p));
-  el.querySelector('.arc').style.strokeDashoffset = status === 'lost' ? C : C * (1 - Math.max(p, 0.002));
+  const stamp = el.querySelector('.stamp');
+  stamp.hidden = !res;
+  stamp.textContent = res ? STAMP[res.status] || '' : '';
+  stamp.classList.toggle('slam', !!res && wasOpen);
+  fly(el, res ? (res.status === 'lost' ? 0.42 : 1) : Math.max(0.02, Math.min(1, p)));
   const pc = el.querySelector('.pct');
-  if (status === 'won') pc.textContent = '✓';
-  else if (status === 'lost') pc.textContent = '✕';
-  else if (status === 'void' || status === 'cashed') pc.textContent = '—';
+  pc.nextElementSibling.textContent = res ? (n > 1 ? 'legs hit' : '') : 'to hit';
+  if (res) pc.textContent = n > 1 ? `${s.legs.filter(l => l.final?.status === 'won').length}/${n}` : res.status === 'won' ? 'Hit' : res.status === 'lost' ? 'Miss' : '';
   else tween(pc, p * 100, v => (v < 1 && v > 0 ? '<1%' : Math.round(v) + '%'));
-  if (prev && !reduced && !fresh && Math.abs(prev.p - p) > 0.04 && status === 'open') {
-    ring.classList.remove('up', 'down'); void ring.offsetWidth; ring.classList.add(p > prev.p ? 'up' : 'down');
+  const diff = prev && !res ? Math.round(p * 100) - Math.round(prev.p * 100) : 0;
+  if (!fresh && !reduced && Math.abs(diff) >= 1) {
+    const dl = el.querySelector('.delta');
+    dl.textContent = (diff > 0 ? '▲ ' : '▼ ') + Math.abs(diff);
+    const cls = diff > 0 ? 'up' : 'down';
+    el.classList.remove('up', 'down', 'big'); void el.offsetWidth; el.classList.add(cls);
+    if (Math.abs(diff) >= 4) el.classList.add('big');
   }
   // Legs.
   const ol = el.querySelector('.legs');
@@ -220,7 +271,10 @@ function legEl(l) {
   const ic = l.kind === 'prop' ? face(l.player.img, l.player.name)
     : l.kind === 'custom' ? '<span class="face mono">✎</span>'
     : l.kind === 'total' ? `<span class="face mono">${l.side === 'over' ? 'O' : 'U'}</span>` : logo(side?.logo, side?.abbr || '?', 'face');
-  li.innerHTML = `${ic}<div class="lm"><div class="lt"></div><div class="ls"></div><div class="bar"><i></i></div></div><div class="lp"><b></b><small></small></div>`;
+  const who = l.kind === 'prop' ? (l.player.team === l.ev?.home?.abbr ? 'home' : 'away') : l.side;
+  const tm = l.ev?.[who];
+  li.style.setProperty('--a', teamColor(tm?.color || getEv(l)?.[who]?.color));
+  li.innerHTML = `<div class="ava ${l.kind}">${ic}<i class="mark"></i></div><div class="lm"><div class="lt"></div><div class="ls"></div><div class="bar"><i></i></div></div><div class="lp"><b></b><small></small></div>`;
   return li;
 }
 function paintLeg(li, l, lr, res, fresh) {
@@ -245,13 +299,22 @@ function paintLeg(li, l, lr, res, fresh) {
   if (st === 'lost') fill = d ? fill : 0;
   bar.style.width = (Math.max(0, Math.min(1, fill)) * 100).toFixed(1) + '%';
   li.querySelector('.bar').classList.toggle('prog', !!(d && lr.cur != null));
+  if (!li.style.getPropertyValue('--a') || li.style.getPropertyValue('--a') === '#3a2a4d') {
+    const who = l.kind === 'prop' ? (l.player.team === e?.home?.abbr ? 'home' : 'away') : l.side;
+    li.style.setProperty('--a', teamColor(e?.[who]?.color)); // bets saved before colours were stored
+  }
   const lp = li.querySelector('.lp b'), small = li.querySelector('.lp small');
-  if (st === 'won') { lp.textContent = '✓'; small.textContent = 'hit'; }
-  else if (st === 'lost') { lp.textContent = '✕'; small.textContent = 'miss'; }
-  else if (st === 'void') { lp.textContent = '—'; small.textContent = 'void'; }
+  if (st === 'won') { lp.textContent = 'Hit'; small.textContent = ''; }
+  else if (st === 'lost') { lp.textContent = 'Miss'; small.textContent = ''; }
+  else if (st === 'void') { lp.textContent = 'Void'; small.textContent = ''; }
   else { lp.textContent = pct(lr.p); small.textContent = ''; }
   if (d && lr.cur != null && st !== 'void') small.textContent = d.yes ? `${lr.cur} so far` : `${lr.cur} / ${l.line}`;
-  li.style.setProperty('--h', st === 'lost' ? 350 : hue(st === 'won' ? 1 : lr.p));
+  li.dataset.heat = heat(st === 'won' ? 1 : lr.p);
+  const sc = e && e.state === 'in' ? `${e.away.score}-${e.home.score}` : '';
+  if (sc && li.dataset.score && li.dataset.score !== sc && !fresh && !reduced) {
+    ls.classList.remove('scored'); void ls.offsetWidth; ls.classList.add('scored');
+  }
+  li.dataset.score = sc;
   if (old && old !== st && !fresh && !reduced) {
     li.classList.remove('flash'); void li.offsetWidth; li.classList.add('flash');
     if (st === 'won') burstAt(li);
@@ -260,6 +323,7 @@ function paintLeg(li, l, lr, res, fresh) {
 
 /* ---------- interactions ---------- */
 $('#newBet').addEventListener('click', () => openBuilder(slip => {
+  autoTab = false;
   tab = slip.legs.some(l => l.kind === 'custom' || new Date(l.date) < Date.now()) ? 'live' : 'upcoming';
   toast('Locked in. Good luck!');
   paint(); refresh();
@@ -269,6 +333,7 @@ $('#newBet').addEventListener('click', () => openBuilder(slip => {
 document.querySelector('.tabs').addEventListener('click', e => {
   const b = e.target.closest('button[data-tab]');
   if (!b || b.dataset.tab === tab) return;
+  autoTab = false;
   tab = b.dataset.tab;
   board.innerHTML = '';
   paint();
@@ -301,7 +366,7 @@ function slipMenu(s) {
   const items = [];
   if (s.result) items.push({ label: '↺ Reopen this bet', run: () => { delete s.result; delete s.manual; s.legs.forEach(l => delete l.final); save(); tab = 'live'; board.innerHTML = ''; refresh(); } });
   else {
-    items.push({ label: '💸 I cashed out…', keep: true, run: p => cashOut(p, s) });
+    items.push({ label: 'I cashed out…', keep: true, run: p => cashOut(p, s) });
     items.push({ label: '✓ Mark the whole bet won', run: () => { s.manual = { status: 'won' }; paint(); } });
     items.push({ label: '✕ Mark the whole bet lost', run: () => { s.manual = { status: 'lost' }; paint(); } });
   }

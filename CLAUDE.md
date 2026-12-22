@@ -31,6 +31,11 @@ build step, no npm dependencies. Google Fonts is the only other external request
   (or a share of the parlay odds if leg odds are blank). Live: ESPN win
   probability for moneylines, a normal model on margin/total for spreads and
   totals, Poisson/normal on the box score for props.
+- Look: sunset stadium hero, mowed-turf page, white paper tickets with a
+  flat-colour stub (blue < 10%, pink < 30%, orange < 60%, yellow above; gold
+  when won). The paper plane's place on the arc is the hit chance. Display type
+  is Big Shoulders Display, body is Figtree. Sheets are light. Team colours
+  come from ESPN through `teamColor()`.
 - Must work at phone width and honor prefers-reduced-motion.
 - Test locally with `python3 -m http.server`, then open `/?mock`.
 - Phase 2 idea: read bet slip screenshots.

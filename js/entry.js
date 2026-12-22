@@ -30,6 +30,15 @@ const when = iso => {
 export const logo = (src, abbr, cls = 'lg') =>
   src ? `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'${cls} mono',textContent:'${esc(abbr).slice(0, 3)}'}))">`
       : `<span class="${cls} mono">${esc(abbr).slice(0, 3)}</span>`;
+// Team colour, darkened when it's too pale to carry white text.
+export function teamColor(c, fallback = '#3a2a4d') {
+  if (!/^#[0-9a-f]{6}$/i.test(c || '')) return fallback;
+  let v = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+  const lum = (0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]) / 255;
+  if (lum > 0.42) v = v.map(x => Math.round(x * 0.42 / lum));
+  return `rgb(${v.join(' ')})`;
+}
+const duo = g => `--a:${teamColor(g.away.color)};--b:${teamColor(g.home.color, '#6b1a3c')}`;
 const initials = n => esc(String(n).split(/\s+/).map(w => w[0]).join('').slice(0, 2));
 export const face = (src, name, cls = 'face') =>
   src ? `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
@@ -61,7 +70,7 @@ function render() {
 }
 
 function tray() {
-  if (!B.legs.length || B.view === 'review') return '';
+  if (!B.legs.length || B.view === 'review' || B.view === 'prop') return '';
   const n = B.legs.length;
   return `<div class="tray"><div class="tray-l"><b>${n}</b> leg${n > 1 ? 's' : ''} on your slip</div>
     <button class="btn hot" data-act="review">Review slip →</button></div>`;
@@ -100,8 +109,8 @@ async function loadGames() {
     const live = g.state === 'in';
     const mid = live ? `<b class="sc">${g.away.score}–${g.home.score}</b><small class="live">${esc(g.detail)}</small>` : `<small>${when(g.date)}</small>`;
     const o = g.odds;
-    const ln = o && o.homeSpread != null ? `${g.home.abbr} ${o.homeSpread > 0 ? '+' : ''}${o.homeSpread}${o.total ? ' · O/U ' + o.total : ''}` : '';
-    return `<button class="game" data-act="game" data-id="${esc(g.id)}" style="--d:${i * 30}ms">
+    const ln = o && o.homeSpread != null ? `${g.home.abbr} ${o.homeSpread > 0 ? '+' : ''}${o.homeSpread}${o.total ? '\nO/U ' + o.total : ''}` : '';
+    return `<button class="game" data-act="game" data-id="${esc(g.id)}" style="--d:${i * 30}ms;${duo(g)}">
       <span class="tm">${logo(g.away.logo, g.away.abbr)}<b>${esc(g.away.name)}</b></span>
       <span class="mid">${mid}${ln ? `<small class="ln">${esc(ln)}</small>` : ''}</span>
       <span class="tm r"><b>${esc(g.home.name)}</b>${logo(g.home.logo, g.home.abbr)}</span></button>`;
@@ -110,14 +119,15 @@ async function loadGames() {
 
 /* ---------- one game ---------- */
 function mkBtn(m, top, sub, on) {
-  return `<button class="mk ${on ? 'added' : ''}" data-act="add" data-m="${m}"><span>${esc(top)}</span><b>${esc(sub)}</b></button>`;
+  const side = m.split(':')[1], t = B.game[side];
+  return `<button class="mk ${on ? 'added' : ''}" style="--a:${t ? teamColor(t.color) : 'var(--ink)'}" data-act="add" data-m="${m}"><span>${esc(top)}</span><b>${esc(sub)}</b></button>`;
 }
 const hasLeg = (kind, side) => B.legs.some(l => l.eventId === B.game.id && l.kind === kind && l.side === side);
 function vGame() {
   const g = B.game, o = g.odds || {};
   const hs = o.homeSpread, as = hs == null ? null : -hs, sgn = x => (x > 0 ? '+' : '') + x;
   return `<div class="bh"><button class="x back" data-act="back" aria-label="Back">←</button><h2>${esc(g.away.abbr)} @ ${esc(g.home.abbr)}</h2><button class="x" data-act="close" aria-label="Close">✕</button></div>
-    <div class="matchup"><div>${logo(g.away.logo, g.away.abbr, 'lg big')}<b>${esc(g.away.name)}</b><small>${esc(g.away.record)}</small></div>
+    <div class="matchup" style="${duo(g)}"><div>${logo(g.away.logo, g.away.abbr, 'lg big')}<b>${esc(g.away.name)}</b><small>${esc(g.away.record)}</small></div>
       <div class="vs">${g.state === 'in' ? `<b class="sc">${g.away.score}–${g.home.score}</b><small class="live">${esc(g.detail)}</small>` : `<small>${when(g.date)}</small>`}</div>
       <div>${logo(g.home.logo, g.home.abbr, 'lg big')}<b>${esc(g.home.name)}</b><small>${esc(g.home.record)}</small></div></div>
     <h3>Moneyline</h3><div class="mks">${mkBtn('ml:away', g.away.abbr, fmtOdds(o.awayML), hasLeg('ml', 'away'))}${mkBtn('ml:home', g.home.abbr, fmtOdds(o.homeML), hasLeg('ml', 'home'))}</div>
@@ -161,7 +171,7 @@ function vProp() {
   const chips = L.stats.map(s => `<button class="chip ${s.id === p.stat ? 'on' : ''}" data-act="stat" data-k="${s.id}">${esc(s.name)}</button>`).join('');
   const team = g[B.team];
   return `<div class="bh"><button class="x back" data-act="back" aria-label="Back">←</button><h2>Player prop</h2><button class="x" data-act="close" aria-label="Close">✕</button></div>
-    <div class="pcard">${face(p.player.img, p.player.name, 'face big')}<div><b>${esc(p.player.name)}</b><small>${esc(team.name)} · ${esc(p.player.pos)}</small></div></div>
+    <div class="pcard" style="--a:${teamColor(team.color)}">${face(p.player.img, p.player.name, 'face big')}<div><b>${esc(p.player.name)}</b><small>${esc(team.name)} · ${esc(p.player.pos)}</small></div></div>
     <div class="chips wrap">${chips}</div>
     ${d.yes ? `<p class="hint">Hits if ${esc(p.player.name.split(' ').slice(-1)[0])} records at least one.</p>` : `
       <div class="row2"><div class="seg sm"><button class="${p.side === 'over' ? 'on' : ''}" data-act="pside" data-k="over">Over</button><button class="${p.side === 'under' ? 'on' : ''}" data-act="pside" data-k="under">Under</button></div>
@@ -229,7 +239,7 @@ const pct = p => (p < 0.01 ? '<1%' : p > 0.99 ? '>99%' : Math.round(p * 100) + '
 
 /* ---------- events ---------- */
 function snapEv(g) {
-  const t = x => ({ id: x.id, abbr: x.abbr, name: x.name, logo: x.logo });
+  const t = x => ({ id: x.id, abbr: x.abbr, name: x.name, logo: x.logo, color: x.color });
   return { name: g.name, home: t(g.home), away: t(g.away) };
 }
 function baseLeg(kind, side) {
