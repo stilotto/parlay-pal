@@ -6,12 +6,15 @@ import { openBuilder, legLabel, logo, face, teamColor } from './entry.js';
 import { esc, $, tween, confetti, burstAt, toast, openSheet, closeSheet, reduced } from './fx.js';
 
 load();
+const sim = MOCK ? await import('./mock.js') : null;
+if (sim) S.slips = sim.demoSlips(); // the demo starts fresh on every visit
 const evs = new Map(); // "lg:id" → merged event (scoreboard + summary)
 const evKey = l => l.lg + ':' + l.eventId;
 const getEv = l => (l.kind === 'custom' || !l.eventId ? null : evs.get(evKey(l)) || null);
 let tab = 'live', results = new Map(), firstPaint = true, autoTab = true; // autoTab: open on Live if anything is live
 
-const pct = p => (p < 0.01 && p > 0 ? '<1%' : p > 0.99 && p < 1 ? '>99%' : Math.round(p * 100) + '%');
+const pctN = v => (v <= 0 ? '0%' : v < 0.1 ? '<0.1%' : v < 9.95 ? v.toFixed(1).replace(/\.0$/, '') + '%' : v > 99 && v < 100 ? '99%' : Math.round(v) + '%'); // long shots keep a decimal
+const pct = p => pctN(p * 100);
 const heat = p => (p >= 0.6 ? 3 : p >= 0.3 ? 2 : p >= 0.1 ? 1 : 0); // blue → pink → orange → yellow
 const kickoff = iso => {
   const d = new Date(iso), t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -57,6 +60,7 @@ async function refresh() {
     }));
   } finally { busy = false; }
   paint();
+  S.slips.forEach(x => seen.add(x.id));
   autoTab = false;
   schedule();
 }
@@ -67,16 +71,92 @@ function schedule() {
   const legs = open.flatMap(s => s.legs).filter(l => l.eventId);
   const live = legs.some(l => getEv(l)?.state === 'in');
   const soon = legs.some(l => Math.abs(new Date(l.date) - Date.now()) < 20 * 60e3);
-  timer = setTimeout(refresh, MOCK ? 5000 : live || soon ? 20000 : 120000);
+  timer = setTimeout(refresh, MOCK ? 1000 : live || soon ? 20000 : 120000);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+
+/* ---------- plain-language status ---------- */
+const seen = new Set(); // slips painted with real scores at least once
+const justDone = new Set(); // settled while watching: stay on Live until she changes tab
+const scoreWas = new Map();
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const ptWord = lg => ({ hockey: 'goal', baseball: 'run' })[LEAGUES[lg]?.sport] || 'point';
+const round = x => Math.round(x * 10) / 10;
+
+// What this leg still needs, in words.
+function needText(l, lr, e, res) {
+  if (l.kind === 'custom') return l.manual ? 'Marked by hand' : 'Tap to mark won or lost';
+  const st = lr.status, d = l.kind === 'prop' ? statDef(l.lg, l.stat) : null;
+  if (st === 'void') return 'Doesn\'t count';
+  if (res && st !== 'won' && st !== 'lost') return 'Bet was already decided';
+  if (d) {
+    const u = d.unit || '', cur = lr.cur;
+    if (st === 'won') return d.yes ? 'Done' : cur != null ? `Done with ${cur} ${u}` : 'Done';
+    if (st === 'lost') return d.yes ? 'Never got there' : `Finished with ${cur ?? 0} ${u}`;
+    if (cur == null) return d.yes ? 'Needs just one' : `Needs ${l.side === 'under' ? 'under' : 'over'} ${l.line} ${u}`;
+    if (l.side === 'under') return `At ${cur} ${u}, must stay under ${l.line}`;
+    if (d.yes) return `Needs a ${{ td: 'touchdown', goal: 'goal', hr: 'home run' }[d.id] || 'score'}`;
+    return `Needs ${Math.floor(l.line) + 1 - cur} more ${u}`;
+  }
+  if (st === 'won') return 'Done';
+  if (st === 'lost') return 'Didn\'t get there';
+  if (!e || e.state !== 'in') return l.kind === 'ml' ? 'Needs the win' : l.kind === 'spread' ? (l.line < 0 ? `Needs to win by ${Math.floor(-l.line) + 1}` : `Can lose by up to ${Math.ceil(l.line) - 1}`) : `Needs ${l.side} ${l.line} ${ptWord(l.lg)}s`;
+  if (l.kind === 'total') {
+    const tot = e.home.score + e.away.score;
+    if (l.side === 'over') return `Needs ${plural(Math.floor(l.line) + 1 - tot, 'more ' + ptWord(l.lg))}`;
+    return `${tot} so far, must stay under ${l.line}`;
+  }
+  const lead = (e.home.score - e.away.score) * (l.side === 'home' ? 1 : -1);
+  if (l.kind === 'ml') return lead > 0 ? `Up ${lead}, hold on` : lead < 0 ? `Down ${-lead}, needs a comeback` : 'Tied up';
+  const c = round(lead + l.line);
+  return c > 0 ? `Covering by ${c}` : c < 0 ? `${-c} short of covering` : 'Right on the number';
+}
+
+// Compare two looks at a slip and log what happened, with the chance before and after.
+function logPlays(s, a, b) {
+  const out = [];
+  let clock = '';
+  s.legs.forEach((l, i) => {
+    const x = a.legs[i], y = b.legs[i], e = getEv(l), d = l.kind === 'prop' ? statDef(l.lg, l.stat) : null;
+    const who = l.player?.name;
+    if (x.status !== y.status && y.status === 'won') {
+      clock = e?.detail || clock;
+      out.push([4, d ? (d.yes ? `${who} ${{ td: 'scores a touchdown', goal: 'scores', hr: 'homers' }[d.id] || 'did it'}!` : l.side === 'under' ? `${who} stays under ${l.line} ${d.unit}!` : `${who} clears ${l.line} ${d.unit}!`) : `${legLabel(l)}: done!`]);
+    } else if (x.status !== y.status && y.status === 'lost') { clock = e?.detail || clock; out.push([5, `${legLabel(l)} is out`]); }
+    else if (d && x.cur != null && y.cur > x.cur && LEAGUES[l.lg].sport !== 'basketball') {
+      clock = e?.detail || clock;
+      out.push([2, `${who} adds ${y.cur - x.cur} ${d.unit || ''}, now ${y.cur}`]);
+    }
+  });
+  for (const l of s.legs) {
+    const e = getEv(l), k = s.id + evKey(l);
+    if (!e?.home || scoreWas.get(k) === undefined) { if (e?.home) scoreWas.set(k, [e.away.score, e.home.score]); continue; }
+    const [as, hs] = scoreWas.get(k);
+    scoreWas.set(k, [e.away.score, e.home.score]);
+    if (LEAGUES[l.lg].sport === 'basketball') continue;
+    const t = e.home.score > hs ? e.home : e.away.score > as ? e.away : null;
+    if (t) { clock = clock || e.detail; out.push([3, `${out.some(o => o[0] === 4) ? '' : t.name + ' score, '}${e.away.abbr} ${e.away.score}–${e.home.score} ${e.home.abbr}`]); }
+  }
+  const feed = s.feed ||= [], last = feed[0]?.to ?? evalSlip(s, () => null).p;
+  let from = a.p, text = out.sort((m, n) => n[0] - m[0]).slice(0, 2).map(o => o[1]).join(' ');
+  if (out.length > 1 && !/[!]$/.test(out[0][1])) text = `${out[0][1]}. ${out[1][1]}`;
+  if (!text) {
+    if (b.status !== 'open' || Math.abs(b.p - last) < 0.06) return;
+    from = last;
+    text = b.p > last ? 'The clock is on your side' : 'Time is working against you';
+    clock = s.legs.map(l => getEv(l)).find(e => e?.state === 'in')?.detail || '';
+  }
+  feed.unshift({ id: Date.now() + Math.random(), clock, text, from, to: b.p });
+  feed.length = Math.min(feed.length, 5);
+  save();
+}
 
 /* ---------- settle ---------- */
 function settle(slip, r) {
   slip.result = { status: r.status, potential: r.payout, payout: r.status === 'won' ? r.payout : r.status === 'void' ? slip.stake : r.status === 'cashed' ? slip.manual.amount : 0, at: Date.now() };
   slip.legs.forEach((l, i) => {
     const e = getEv(l), lr = r.legs[i];
-    l.final = { status: lr.status, cur: lr.cur ?? null, score: e?.home ? `${e.away.abbr} ${e.away.score}–${e.home.score} ${e.home.abbr}` : '' };
+    l.final = { status: lr.status, cur: lr.cur ?? null, as: e?.away?.score ?? null, hs: e?.home?.score ?? null, score: e?.home ? `${e.away.abbr} ${e.away.score}–${e.home.score} ${e.home.abbr}` : '' };
   });
   save();
 }
@@ -84,7 +164,7 @@ function settle(slip, r) {
 /* ---------- paint ---------- */
 const board = $('#board');
 function bucket(s, r) {
-  if (s.result) return 'settled';
+  if (s.result) return justDone.has(s.id) ? 'live' : 'settled';
   const started = s.legs.some((l, i) => l.kind === 'custom' || ['live', 'won', 'lost', 'void'].includes(r.legs[i].status) || getEv(l)?.state === 'in');
   return started ? 'live' : 'upcoming';
 }
@@ -96,7 +176,8 @@ function paint() {
     if (s.result) continue;
     const r = evalSlip(s, getEv);
     results.set(s.id, r);
-    if (r.status !== 'open') { settle(s, r); if (r.status === 'won' && !firstPaint) celebrate.push(s); }
+    if (seen.has(s.id) && prev.has(s.id)) logPlays(s, prev.get(s.id), r);
+    if (r.status !== 'open') { settle(s, r); if (seen.has(s.id)) justDone.add(s.id); if (r.status === 'won' && !firstPaint) celebrate.push(s); }
   }
   // Summary tiles over open slips.
   const open = S.slips.filter(s => !s.result);
@@ -104,7 +185,7 @@ function paint() {
   const pot = open.reduce((a, s) => a + results.get(s.id).payout, 0);
   const ev = open.reduce((a, s) => a + results.get(s.id).ev, 0);
   tween($('[data-k="risk"]'), risk, v => money(v));
-  tween($('[data-k="pot"]'), pot, v => money(v));
+  tween($('[data-k="pot"]'), pot, v => money(v >= 100 ? Math.round(v) : v));
   const evEl = $('[data-k="ev"]');
   tween(evEl, ev, v => money(v, true));
   evEl.className = ev >= 0 ? 'pos' : 'neg';
@@ -205,10 +286,12 @@ function card(s) {
       <svg class="flight" viewBox="0 0 320 84" aria-hidden="true"><path class="path" d="${FLIGHT}"/><path class="done"/>
         <circle class="t1" cx="304" cy="30" r="11"/><circle class="t2" cx="304" cy="30" r="5"/>
         <g class="plane"><g class="bob"><path d="M-17 -9L19 0 -17 11 -10 1z" fill="#fff"/><path d="M19 0L-10 1 -17 11z" fill="#1d1026" opacity=".28"/></g></g></svg>
-      <div class="nums"><div class="chance"><b class="pct"></b><small></small><i class="delta"></i></div>
+      <div class="nums"><div class="chance"><b class="pct"></b><small></small><small class="st0"></small></div>
         <div class="pay"><b class="payout"></b><small class="stake"></small></div></div>
+      <div class="tally"><span class="pips"></span><span class="tx"></span></div>
       <div class="evl"></div><div class="stamp" hidden></div></div>
-    <ol class="legs"></ol>`;
+    <div class="now" aria-live="polite" hidden></div>
+    <ol class="legs"></ol><div class="log" hidden></div>`;
   return el;
 }
 const STAMP = { won: 'Cashed', lost: 'Busted', void: 'Push', cashed: 'Cashed out' };
@@ -233,34 +316,96 @@ function update(el, s, r, prev, fresh) {
     if (!evl.querySelector('b')) evl.innerHTML = 'Expected profit <b></b>';
     tween(evl.querySelector('b'), r.ev, v => money(v, true));
   }
+  const lst = res ? s.legs.map(l => l.final?.status) : r.legs.map(x => x.status);
+  const hit = lst.filter(x => x === 'won').length, left = lst.filter(x => x !== 'won' && x !== 'lost' && x !== 'void').length;
+  el.querySelector('.tally').hidden = n < 2 || !!res;
+  el.querySelector('.pips').innerHTML = lst.map(x => `<i class="${x === 'won' ? 'w' : x === 'lost' ? 'l' : ''}"></i>`).join('');
+  el.querySelector('.tx').textContent = hit ? `${hit} hit, ${left} to go` : `${n} legs to go`;
+  if (!res) {
+    const p0 = evalSlip(s, () => null).p, moved = Math.abs(p0 - p) > 0.005;
+    el.querySelector('.st0').textContent = moved ? `started at ${pct(p0)}` : '';
+  } else el.querySelector('.st0').textContent = '';
+  paintFeed(el, s, r);
   const stamp = el.querySelector('.stamp');
   stamp.hidden = !res;
   stamp.textContent = res ? STAMP[res.status] || '' : '';
   stamp.classList.toggle('slam', !!res && wasOpen);
   fly(el, res ? (res.status === 'lost' ? 0.42 : 1) : Math.max(0.02, Math.min(1, p)));
   const pc = el.querySelector('.pct');
-  pc.nextElementSibling.textContent = res ? (n > 1 ? 'legs hit' : '') : 'to hit';
+  pc.nextElementSibling.textContent = res ? (n > 1 ? 'legs hit' : '') : 'chance to win';
   if (res) pc.textContent = n > 1 ? `${s.legs.filter(l => l.final?.status === 'won').length}/${n}` : res.status === 'won' ? 'Hit' : res.status === 'lost' ? 'Miss' : '';
-  else tween(pc, p * 100, v => (v < 1 && v > 0 ? '<1%' : Math.round(v) + '%'));
-  const diff = prev && !res ? Math.round(p * 100) - Math.round(prev.p * 100) : 0;
+  else tween(pc, p * 100, pctN);
+  const diff = prev && !res && seen.has(s.id) ? Math.round(p * 100) - Math.round(prev.p * 100) : 0;
   if (!fresh && !reduced && Math.abs(diff) >= 1) {
-    const dl = el.querySelector('.delta');
-    dl.textContent = (diff > 0 ? '▲ ' : '▼ ') + Math.abs(diff);
     const cls = diff > 0 ? 'up' : 'down';
     el.classList.remove('up', 'down', 'big'); void el.offsetWidth; el.classList.add(cls);
     if (Math.abs(diff) >= 4) el.classList.add('big');
   }
-  // Legs.
-  const ol = el.querySelector('.legs');
-  s.legs.forEach((l, i) => {
-    let li = ol.children[i];
-    if (!li || li.dataset.id !== l.id) { li = legEl(l); ol.insertBefore(li, ol.children[i] || null); }
-    const lr = res ? { status: l.final?.status || res.status, p: 0, cur: l.final?.cur } : r.legs[i];
-    paintLeg(li, l, lr, res, fresh);
-  });
-  while (ol.children.length > s.legs.length) ol.lastChild.remove();
+  // Legs, grouped under a scoreboard for each game.
+  const ol = el.querySelector('.legs'), groups = new Map();
+  s.legs.forEach((l, i) => { const k = l.eventId ? evKey(l) : l.id; groups.has(k) ? groups.get(k).push(i) : groups.set(k, [i]); });
+  let at = 0;
+  const place = (id, make) => {
+    let li = [...ol.children].find(c => c.dataset.id === id);
+    if (!li) li = make();
+    if (ol.children[at] !== li) ol.insertBefore(li, ol.children[at] || null);
+    at++;
+    return li;
+  };
+  for (const [k, idx] of groups) {
+    const g = s.legs[idx[0]];
+    if (g.eventId) paintGame(place('g' + k, () => gameEl(g, 'g' + k)), g, res, fresh);
+    for (const i of idx) {
+      const l = s.legs[i];
+      const lr = res ? { status: l.final?.status || res.status, p: 0, cur: l.final?.cur } : r.legs[i];
+      paintLeg(place(l.id, () => legEl(l)), l, lr, res, fresh);
+    }
+  }
+  while (ol.children.length > at) ol.lastChild.remove();
   if (fresh && !firstPaint && !reduced) setTimeout(() => el.classList.remove('enter'), 600);
   else el.classList.remove('enter');
+}
+const chg = f => `<span class="chg ${f.to >= f.from ? 'g' : 'b'}">${pct(f.from)} → ${pct(f.to)}</span>`;
+function paintFeed(el, s, r) {
+  const feed = s.feed || [], now = el.querySelector('.now'), log = el.querySelector('.log');
+  const res = s.result;
+  now.hidden = !feed.length || (!!res && !justDone.has(s.id));
+  log.hidden = feed.length < 2;
+  const key = String(feed[0]?.id);
+  if (el.dataset.feed === key) return;
+  const first = el.dataset.feed === undefined;
+  el.dataset.feed = key;
+  if (!feed.length) return;
+  const f = feed[0];
+  now.className = `now ${f.to >= f.from ? 'g' : 'b'}`;
+  now.innerHTML = `<div><small>${esc(f.clock || 'Just now')}</small><b>${esc(f.text)}</b></div>${chg(f)}`;
+  if (!first && !reduced) { void now.offsetWidth; now.classList.add('new'); }
+  log.innerHTML = '<b>Earlier</b>' + feed.slice(1, 4).map(x => `<div><span>${esc(x.text)}</span>${chg(x)}</div>`).join('');
+}
+function gameEl(l, id) {
+  const li = document.createElement('li');
+  li.className = 'gm';
+  li.dataset.id = id;
+  const t = x => `${logo(x.logo, x.abbr)}<span>${esc(x.abbr)}</span>`;
+  li.innerHTML = `<div class="gt aw">${t(l.ev.away)}<b></b></div><div class="gc"><span></span><div class="gp"><i></i></div></div><div class="gt hm"><b></b>${t(l.ev.home)}</div>`;
+  return li;
+}
+function paintGame(li, l, res, fresh) {
+  const e = getEv(l), pre = !res && (!e || e.state === 'pre');
+  const as = res ? l.final?.as ?? e?.away?.score : e?.away?.score, hs = res ? l.final?.hs ?? e?.home?.score : e?.home?.score;
+  li.style.setProperty('--a', teamColor(l.ev.away.color || e?.away?.color));
+  li.style.setProperty('--b', teamColor(l.ev.home.color || e?.home?.color, '#6b1a3c'));
+  li.dataset.state = pre ? 'pre' : e?.state === 'in' && (!res || justDone.size) ? 'in' : 'post';
+  for (const [side, v] of [['aw', as], ['hm', hs]]) {
+    const b = li.querySelector(`.${side} b`), t = pre || v == null ? '' : String(v);
+    if (b.textContent !== t) {
+      const had = b.textContent !== '';
+      b.textContent = t;
+      if (had && !fresh && !reduced) { b.classList.remove('scored'); void b.offsetWidth; b.classList.add('scored'); }
+    }
+  }
+  li.querySelector('.gc span').textContent = pre ? kickoff(e?.date || l.date) : li.dataset.state === 'in' ? e.detail : (hs == null && l.final?.score) || 'Final';
+  li.querySelector('.gp i').style.width = (pre ? 0 : e ? elapsed(e) * 100 : 100) + '%';
 }
 function legEl(l) {
   const li = document.createElement('li');
@@ -282,15 +427,8 @@ function paintLeg(li, l, lr, res, fresh) {
   const old = li.dataset.status;
   const st = lr.status;
   li.dataset.status = st;
-  li.querySelector('.lt').textContent = legLabel(l) + (l.odds != null ? ` (${fmtOdds(l.odds)})` : '');
-  // Sub line: score + clock, or kickoff time.
-  let sub = '';
-  if (l.kind === 'custom') sub = l.manual ? 'Marked by hand' : 'Tap to mark won or lost';
-  else if (res) sub = l.final?.score || '';
-  else if (e && e.state !== 'pre') sub = `${e.away.abbr} ${e.away.score}–${e.home.score} ${e.home.abbr} · ${e.state === 'post' ? 'Final' : e.detail}`;
-  else sub = kickoff(e?.date || l.date) + ' · ' + (l.ev ? `${l.ev.away.abbr} @ ${l.ev.home.abbr}` : '');
-  const ls = li.querySelector('.ls');
-  ls.innerHTML = `${e?.state === 'in' && !res ? '<span class="dot"></span>' : ''}${esc(sub)}`;
+  li.querySelector('.lt').textContent = legLabel(l) + (l.odds != null && !res && e?.state !== 'in' ? ` (${fmtOdds(l.odds)})` : '');
+  li.querySelector('.ls').textContent = needText(l, lr, e, res);
   // Bar: props fill toward the line; everything else shows the hit chance.
   const bar = li.querySelector('.bar i'), d = l.kind === 'prop' ? statDef(l.lg, l.stat) : null;
   let fill = lr.p;
@@ -307,15 +445,11 @@ function paintLeg(li, l, lr, res, fresh) {
   if (st === 'won') { lp.textContent = 'Hit'; small.textContent = ''; }
   else if (st === 'lost') { lp.textContent = 'Miss'; small.textContent = ''; }
   else if (st === 'void') { lp.textContent = 'Void'; small.textContent = ''; }
+  else if (res) { lp.textContent = '–'; small.textContent = ''; }
   else { lp.textContent = pct(lr.p); small.textContent = ''; }
-  if (d && lr.cur != null && st !== 'void') small.textContent = d.yes ? `${lr.cur} so far` : `${lr.cur} / ${l.line}`;
+  if (d && lr.cur != null && st !== 'void') small.textContent = d.yes ? '' : `${lr.cur} / ${l.line}`;
   li.dataset.heat = heat(st === 'won' ? 1 : lr.p);
-  const sc = e && e.state === 'in' ? `${e.away.score}-${e.home.score}` : '';
-  if (sc && li.dataset.score && li.dataset.score !== sc && !fresh && !reduced) {
-    ls.classList.remove('scored'); void ls.offsetWidth; ls.classList.add('scored');
-  }
-  li.dataset.score = sc;
-  if (old && old !== st && !fresh && !reduced) {
+  if (old && old !== st && (st === 'won' || st === 'lost') && !fresh && !reduced) {
     li.classList.remove('flash'); void li.offsetWidth; li.classList.add('flash');
     if (st === 'won') burstAt(li);
   }
@@ -335,6 +469,7 @@ document.querySelector('.tabs').addEventListener('click', e => {
   if (!b || b.dataset.tab === tab) return;
   autoTab = false;
   tab = b.dataset.tab;
+  justDone.clear();
   board.innerHTML = '';
   paint();
 });
@@ -409,7 +544,7 @@ $('#menuBtn').addEventListener('click', () => {
       <div class="menu">
         <button class="mi" data-a="exp">⬇ Back up my bets</button>
         <label class="mi">⬆ Restore a backup<input type="file" id="imp" accept="application/json,.json" hidden></label>
-        <a class="mi" href="${MOCK ? './' : '?mock'}">${MOCK ? '← Leave demo mode' : '▶ Try demo mode (fake games)'}</a>
+        <a class="mi" href="${MOCK ? './' : '?mock'}">${MOCK ? '← Leave demo mode' : '▶ Watch the demo night'}</a>
       </div>
       <p class="hint">Bets are saved in this browser only. On iPhone, tap Share → <b>Add to Home Screen</b> so Safari keeps them, and make a backup now and then.</p>
       <p class="hint">Hit chances start from the odds (minus the book's cut) and update live from the score, the clock and the box score.</p>`;
@@ -437,6 +572,28 @@ $('#menuBtn').addEventListener('click', () => {
 function hello() {
   const n = S.prefs.name || 'Alley';
   $('#hello').textContent = `${n}${/s$/i.test(n) ? '\'' : '\'s'} board${MOCK ? ' · demo' : ''}`;
+}
+
+/* ---------- demo controls ---------- */
+if (sim) {
+  const bar = document.createElement('div');
+  bar.className = 'demo';
+  bar.innerHTML = '<div><b>Demo night</b><small>Made-up games</small></div><button data-d="pause">Pause</button><button data-d="next">Next play</button><button data-d="again">Replay</button>';
+  $('.tabs').before(bar);
+  const label = () => { bar.querySelector('[data-d="pause"]').textContent = sim.demo.paused() ? 'Play' : 'Pause'; };
+  bar.onclick = e => {
+    const d = e.target.closest('[data-d]')?.dataset.d;
+    if (d === 'pause') sim.demo.toggle();
+    if (d === 'next' && !sim.demo.next()) toast('That\'s the whole night. Tap Replay.');
+    if (d === 'again') {
+      sim.demo.restart();
+      evs.clear(); seen.clear(); justDone.clear(); scoreWas.clear(); results = new Map();
+      S.slips = sim.demoSlips(); tab = 'live'; autoTab = true; firstPaint = true; board.innerHTML = '';
+      $('#win').hidden = true;
+    }
+    label();
+    if (d) refresh();
+  };
 }
 
 hello();

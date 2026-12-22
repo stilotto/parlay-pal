@@ -22,7 +22,8 @@ build step, no npm dependencies. Google Fonts is the only other external request
   market definitions per sport.
 - `js/model.js`: odds math and the live hit-chance model.
 - `js/store.js`: localStorage persistence and backup export/import.
-- `js/mock.js`: demo mode. Open `?mock` for fake games that play out in ~6 minutes.
+- `js/mock.js`: demo mode. `?mock` seeds three bets and plays a scripted 2.5
+  minute night (`PLAYS`), with pause / next play / replay in the demo bar.
 
 ## Notes
 
@@ -31,6 +32,9 @@ build step, no npm dependencies. Google Fonts is the only other external request
   (or a share of the parlay odds if leg odds are blank). Live: ESPN win
   probability for moneylines, a normal model on margin/total for spreads and
   totals, Poisson/normal on the box score for props.
+- Live tickets answer three things: the chance now and at the start, what each
+  leg still needs (`needText`), and what just happened with the chance before
+  and after (`logPlays`, stored on `slip.feed`). Legs sit under their game's score.
 - Look: sunset stadium hero, mowed-turf page, white paper tickets with a
   flat-colour stub (blue < 10%, pink < 30%, orange < 60%, yellow above; gold
   when won). The paper plane's place on the arc is the hit chance. Display type
