@@ -23,7 +23,7 @@ const ctx = cv.getContext('2d');
 let parts = [], running = false;
 function size() { cv.width = innerWidth * devicePixelRatio; cv.height = innerHeight * devicePixelRatio; }
 addEventListener('resize', size); size();
-const COLORS = ['#ffd21f', '#f0246e', '#ff7a1a', '#2b5cff', '#ffffff', '#ffb300'];
+const COLORS = ['#ffb612', '#16130e', '#ffd35c', '#ffffff', '#ffb612', '#ff7a1a'];
 export function confetti(x = innerWidth / 2, y = innerHeight / 3, n = 140, spread = 1) {
   if (reduced) return;
   for (let i = 0; i < n; i++) {

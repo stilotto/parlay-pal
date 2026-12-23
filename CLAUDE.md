@@ -42,7 +42,9 @@ build step, no npm dependencies. Google Fonts is the only other external request
 - Live tickets answer three things: the chance now and at the start, what each
   leg still needs (`needText`), and what just happened with the chance before
   and after (`logPlays`, stored on `slip.feed`). Legs sit under their game's score.
-- Look: sunset stadium hero, mowed-turf page, white paper tickets with a
+- Colours: black and gold (the family are Pittsburgh fans) for everything except
+  ticket stubs, turf and team colours, where colour carries meaning.
+- Look: night stadium hero with a gold glow, mowed-turf page, white paper tickets with a
   flat-colour stub (blue < 10%, pink < 30%, orange < 60%, yellow above; gold
   when won). The paper plane's place on the arc is the hit chance. Display type
   is Big Shoulders Display, body is Figtree. Sheets are light. Team colours

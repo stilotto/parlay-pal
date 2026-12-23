@@ -285,7 +285,7 @@ function card(s) {
       <div class="st-top"><span class="kind"></span><span class="badge" hidden>Kamikaze</span><button class="more" data-act="slip" aria-label="Bet options">⋯</button></div>
       <svg class="flight" viewBox="0 0 320 84" aria-hidden="true"><path class="path" d="${FLIGHT}"/><path class="done"/>
         <circle class="t1" cx="304" cy="30" r="11"/><circle class="t2" cx="304" cy="30" r="5"/>
-        <g class="plane"><g class="bob"><path d="M-17 -9L19 0 -17 11 -10 1z" fill="#fff"/><path d="M19 0L-10 1 -17 11z" fill="#1d1026" opacity=".28"/></g></g></svg>
+        <g class="plane"><g class="bob"><path d="M-17 -9L19 0 -17 11 -10 1z" fill="#fff"/><path d="M19 0L-10 1 -17 11z" fill="#16130e" opacity=".28"/></g></g></svg>
       <div class="nums"><div class="chance"><b class="pct"></b><small></small><small class="st0"></small></div>
         <div class="pay"><b class="payout"></b><small class="stake"></small></div></div>
       <div class="tally"><span class="pips"></span><span class="tx"></span></div>

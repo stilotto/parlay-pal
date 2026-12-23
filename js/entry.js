@@ -87,7 +87,7 @@ function vGames() {
   const lgs = Object.values(LEAGUES).map(L =>
     `<button class="chip lgc ${B.lg === L.key ? 'on' : ''}" data-act="lg" data-k="${L.key}"><i>${L.icon}</i>${L.name}</button>`).join('');
   return `<div class="bh"><h2>New bet</h2><button class="x" data-act="close" aria-label="Close">✕</button></div>
-    ${B.legs.length ? '' : `<div class="shot"><label class="shot-main"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="12" y="4" width="24" height="40" rx="5" fill="#fff"/><path d="M17 13h14M17 20h10M17 27h14" stroke="#e01c63" stroke-width="3" stroke-linecap="round"/><path d="M4 14V6h8M44 14V6h-8M4 34v8h8M44 34v8h-8" fill="none" stroke="#ffd21f" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    ${B.legs.length ? '' : `<div class="shot"><label class="shot-main"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="12" y="4" width="24" height="40" rx="5" fill="#fff"/><path d="M17 13h14M17 20h10M17 27h14" stroke="#16130e" stroke-width="3" stroke-linecap="round"/><path d="M4 14V6h8M44 14V6h-8M4 34v8h8M44 34v8h-8" fill="none" stroke="#ffb612" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span><b>Use a screenshot</b><small>Bet slip or a bet you already placed</small></span><input type="file" id="shots" accept="image/*" multiple></label>
       ${navigator.clipboard?.read ? '<button data-act="paste">Paste</button>' : ''}</div>
     <h3>Or pick a game</h3>`}
