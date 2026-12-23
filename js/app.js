@@ -239,7 +239,7 @@ const PLANE = '<svg class="pp" viewBox="0 0 64 48" aria-hidden="true"><path d="M
 
 let winT;
 function winScreen(total) {
-  if (reduced) return toast(`Cashed ${money(total)}`);
+  if (reduced) return toast(`Bet won! ${money(total)}`);
   const w = $('#win'), b = w.querySelector('b');
   w.hidden = false;
   b.dataset.v = 0;
@@ -294,7 +294,7 @@ function card(s) {
     <ol class="legs"></ol><div class="log" hidden></div>`;
   return el;
 }
-const STAMP = { won: 'Cashed', lost: 'Busted', void: 'Push', cashed: 'Cashed out' };
+const STAMP = { won: 'Won', lost: 'Busted', void: 'Push', cashed: 'Cashed out' };
 function update(el, s, r, prev, fresh) {
   const res = s.result;
   const status = res ? res.status : r.status;
