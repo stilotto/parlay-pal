@@ -33,4 +33,11 @@ b = parseSlip(['Parlays\n2 Legs +1149 Stake\nView parlay\nStraights (2)\nx Yes +
 assert.deepEqual([b.legs.length, b.stake, b.odds, b.count], [1, 5, 155, null]);
 b = parseSlip(['Parlays\n3 Legs +900 $1.00\nPayout: $10.00\nStraights (3)\nx Philadelphia Eagles -3.5 -110 Stake\nSpread\nHouston Texans @ Philadelphia\nEagles\nx Over 6.5 +100 Stake\nTotal Goals\nEdmonton Oilers @ Calgary Flames\nx Chicago Bears +120 Stake\nMoney Line\nGreen Bay Packers @ Chicago\nBears\nTotal stake $1.00\nTotal payout $10.00'], now);
 assert.deepEqual(b.legs.map(l => [l.kind, l.team, l.side, l.line, l.game.b].join()), ['spread,Philadelphia Eagles,,-3.5,Philadelphia Eagles', 'total,,over,6.5,Calgary Flames', 'ml,Chicago Bears,,,Chicago Bears']);
+// Real OCR output from a DraftKings placed future with a profit boost (icon read as "J", crossed-out odds misread).
+b = parseSlip(["4:17 Y\nMy Activity\nBets Trades Pick'Em\nCash Out\nJ Pittsburgh | +45600 +56250\na $99.99 + Q\nHorse Bets Betting Groups\nLive Sett\nOpen\nACC Regular Season Conference Winner 2026-27\nMarket will be settled based on the team awarded the No. 1se... +\nWager: $0.20\n+25% Boost\nTo Pay: $112.70\nMen's CBB Regular Season Conference Champio...\nMar 06, 2027, 11:00 PM\n< Share\nBet Bet ID: DK000000000TEST", 'Pittsburgh | +45600 +56250'], now);
+assert.deepEqual([b.stake, b.odds, b.legs.length, b.legs[0].sel, b.legs[0].odds, b.legs[0].future, b.boosted, b.legs[0].date.getMonth()], [0.2, 56250, 1, 'Pittsburgh: ACC Regular Season Conference Winner 2026-27', 45000, true, true, 2]);
+// A market nobody has heard of still becomes a bet; a picture with no money on it does not.
+b = parseSlip(['Coin toss heads +100\nSuper Fun Special\nWager: $5.00\nPayout: $10.00'], now);
+assert.deepEqual([b.stake, b.odds, b.legs[0].sel, !!b.legs[0].why, !!b.legs[0].future], [5, 100, 'Coin toss heads: Super Fun Special', true, false]);
+assert.equal(parseSlip(['Grocery list\nMilk\nEggs'], now).legs.length, 0);
 console.log('ok');

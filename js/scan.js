@@ -90,7 +90,7 @@ export async function matchBet(bet, say) {
 
   const out = [];
   for (const l of bet.legs) {
-    if (l.kind === 'custom') { out.push(byHand(l, '')); continue; }
+    if (l.kind === 'custom') { out.push(byHand(l, l.why || '')); continue; }
     say('Finding the ' + (bet.legs.length > 1 ? 'games' : 'game'));
     const a = l.game?.a || l.team, b = l.game?.b;
     if (!a) { out.push(byHand(l, 'No game shown for this one')); continue; }

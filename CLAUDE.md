@@ -59,4 +59,6 @@ build step, no npm dependencies. Google Fonts is the only other external request
 - BetMGM has its own parser (`parseMgm`). Its slip repeats parlay legs under
   "Straights"; they are merged. Whichever has a stake typed in is the bet.
 - Same-game parlays: the parlay price sets the overall chance, leg prices only split it.
+- A screenshot with a wager or payout always yields a bet, even if the market is unknown
+  (`why` flags it for checking); custom legs can be renamed on the review screen.
 - Futures and anything that can't be matched become `custom` legs settled by hand.

@@ -252,7 +252,7 @@ function vReview() {
     const hasLine = l.kind === 'spread' || l.kind === 'total' || (l.kind === 'prop' && !d?.yes);
     const ic = l.kind === 'prop' ? face(l.player.img, l.player.name) : l.kind === 'custom' ? `<span class="face mono">✎</span>`
       : l.kind === 'total' ? `<span class="face mono">${l.side === 'over' ? 'O' : 'U'}</span>` : logo((l.side === 'home' ? l.ev.home : l.ev.away).logo, (l.side === 'home' ? l.ev.home : l.ev.away).abbr, 'face');
-    return `<div class="rleg" style="--d:${i * 40}ms">${ic}<div class="rl-main"><b data-label="${i}">${esc(legLabel(l))}</b><small>${esc(legSub(l))}</small>${l.check ? `<small class="chk">${esc(l.check)}. You can settle it by hand, or remove it and pick the game.</small>` : ''}
+    return `<div class="rleg" style="--d:${i * 40}ms">${ic}<div class="rl-main">${l.kind === 'custom' ? `<textarea class="rl-name" rows="${Math.max(1, Math.ceil(l.text.length / 22))}" data-name="${i}" aria-label="Name of this bet">${esc(l.text)}</textarea>` : `<b data-label="${i}">${esc(legLabel(l))}</b>`}<small>${esc(legSub(l))}</small>${l.check ? `<small class="chk">${esc(l.check)}. You can settle it by hand, or remove it and pick the game.</small>` : ''}
       <div class="rl-edit">${hasLine ? lineField('leg:' + i, l.line, d?.unit === 'yds' ? 1 : 0.5) : ''}${oddsField('leg:' + i, l.odds, n > 1 ? 'leg odds' : 'odds')}</div></div>
       <button class="x sm" data-act="rm" data-i="${i}" aria-label="Remove leg">✕</button></div>`;
   }).join('');
@@ -340,6 +340,7 @@ function onInput(e) {
   const t = e.target;
   if (t.id === 'psearch') { B.q = t.value; const k = B.game.lg + '|' + B.game[B.team].id; if (rosters.has(k)) drawPlayers(rosters.get(k)); return; }
   if (t.id === 'stake') { B.stake = parseFloat(t.value) || 0; P.querySelectorAll('[data-act="stake"]').forEach(b => b.classList.toggle('on', +b.dataset.v === B.stake)); updatePreview(); return; }
+  if (t.dataset.name) { B.legs[+t.dataset.name].text = t.value.replace(/\s+/g, ' ').trimStart(); return; }
   if (t.dataset.k) return setOdds(t.dataset.k);
   if (t.dataset.line) return setLine(t.dataset.line, parseFloat(t.value));
 }

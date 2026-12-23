@@ -42,7 +42,7 @@ const MARKET = [
   ['spread', /^(alt(ernate)? )?(point )?(spread|spread betting|run line|puck line|handicap)\b/i],
   ['total', /^(alt(ernate)? )?(game )?(total( points| goals| runs| match points)?|over\/under|total points o\/u)\b/i],
 ];
-const FUTURE = /futures?\b|to make |to win (the )?(super|afc|nfc|al |nl |nba|nhl|mlb|world|stanley|division|east|west|conference|national)|champion|mvp|rookie|of the year|regular season wins|playoffs/i;
+const FUTURE = /futures?\b|to make |to win (the )?(super|afc|nfc|al |nl |nba|nhl|mlb|world|stanley|division|east|west|conference|national)|champion|mvp|rookie|of the year|regular season wins|playoffs|(conference|division|season|outright|tournament|league|cup|series)\b.*\bwinner|heisman|cy young/i;
 
 /* ---------- lines ---------- */
 const NOISE = /^(bet ?slip|my bets|active|open|settled|live|details|share|reuse|rewards?|view rewards|profit boost|sgp|sgpx?\+?|parlay|single|straight|cash ?out.*|bet ids?:.*|placed:?.*|add (more|1|\d).*|an sgp|remove all.*|edit.*|keep.*|log ?in.*|\d{1,2}:\d\d ?([ap]m)?|.{0,2})$/i;
@@ -255,13 +255,29 @@ export function parseSlip(texts, now = new Date()) {
   const headings = games.length && out.legs.length && games[0].i < out.legs[0].i;
   if (!mgm) for (const l of out.legs) l.game = (headings ? games.filter(g => g.i < l.i).pop() : games.find(g => g.i > l.i)) || (games.length === 1 ? games[0] : null);
 
-  // Season-long bets have no game to follow.
-  if (!out.legs.length && FUTURE.test(all)) {
-    const k = lines.findIndex(l => FUTURE.test(l) && !/futures?\b/i.test(l));
-    const what = k >= 0 ? cleanSel(lines[k]).replace(/\.+$/, '') : '', who = k > 0 && !bad(k - 1) ? cleanSel(lines[k - 1]) : '';
-    const when = lines.filter(l => !/placed|bet id/i.test(l)).map(l => findDate(l, now)).filter(Boolean).pop();
-    const title = [who, what === what.toUpperCase() ? cap(what).replace(/ (To|Make|Win|The|Of) /g, x => x.toLowerCase()).replace(/^(To|Win|Make) /, x => x.toLowerCase()) : what].filter(Boolean).join(' ').replace(/ to make /, ' to make ');
-    if (title) { out.legs.push({ kind: 'custom', future: true, sel: title, market: '', odds: null, date: when || null }); out.future = true; }
+  // Season-long bets have no game to follow. Anything else with money on it still becomes a
+  // bet she can name and settle herself, so a clear screenshot never comes back empty.
+  if (!out.legs.length) {
+    const isWhat = l => FUTURE.test(l) && !/futures?\b/i.test(l), od = new RegExp(ODDS.source);
+    const named = l => od.test(l) && !/\$|parlay|boost|\blegs?\b/i.test(l) && /[a-z]{3}/i.test(cleanSel(l));
+    const tidy = x => x.replace(/\s*[|•·]\s*$/, '').trim();
+    const k = lines.findIndex(isWhat), above = k > 0 ? lines.slice(Math.max(0, k - 8), k).filter(named).pop() : null;
+    let what = k >= 0 ? cleanSel(lines[k]).replace(/\.+$/, '') : '', who = '';
+    if (above) who = tidy(cleanSel(above)); else if (k > 0 && !bad(k - 1)) who = tidy(cleanSel(lines[k - 1]));
+    if (k < 0 && (wager != null || payout != null)) {
+      const n = lines.findIndex(named), nx = n >= 0 && !bad(n + 1) ? cleanSel(lines[n + 1]) : '';
+      who = n >= 0 ? tidy(cleanSel(lines[n])) : ''; what = /[a-z]{3}/i.test(nx) ? nx : '';
+    }
+    // An icon can read as a stray letter ("J Pittsburgh"); trust the second reading without it.
+    const alt = who.match(/^[A-Za-z] (.{4,})$/)?.[1];
+    if (alt && texts.slice(1).some(t => t.split('\n').some(l => l.trim().startsWith(alt)))) who = alt;
+    if (what && what === what.toUpperCase()) what = cap(what).replace(/ (To|Make|Win|The|Of) /g, x => x.toLowerCase()).replace(/^(To|Win|Make) /, x => x.toLowerCase());
+    const when = lines.filter(l => !/placed|bet id/i.test(l)).map(l => findDate(l, now)).filter(Boolean).pop() || null;
+    const title = [who, what].filter(Boolean).join(/^to /.test(what) ? ' ' : ': ');
+    if (k >= 0 ? title : wager != null || payout != null) {
+      out.future = k >= 0 || (when && when - now > 36 * 36e5);
+      out.legs.push({ kind: 'custom', future: out.future, sel: title || 'My bet', market: '', odds: null, date: when, why: k >= 0 ? '' : 'I don\'t know this kind of bet, so check the name' });
+    }
   }
 
   // Odds. Wager and payout are the most reliable numbers, so they win over misread odds.
@@ -278,7 +294,7 @@ export function parseSlip(texts, now = new Date()) {
     l.odds = out.odds;
     // Profit boost: the original price is the fair guide to the real chance.
     if (/boost/i.test(all) || cand.some(a => a !== out.odds)) {
-      const pc = +(all.match(/boost\W{0,6}(\d{2,3})\s?%/i) || [])[1] || null, win = x => toDec(x) - 1;
+      const pc = +(all.match(/boost\W{0,6}(\d{2,3})\s?%/i) || all.match(/(\d{2,3})\s?%\s*(?:profit )?boost/i) || [])[1] || null, win = x => toDec(x) - 1;
       const orig = cand.find(a => a !== out.odds && (pc ? [1 + pc / 100] : [1.1, 1.2, 1.25, 1.3, 1.5, 2]).some(k => Math.abs(win(out.odds) / win(a) / k - 1) < 0.012));
       if (orig) { l.odds = orig; out.boosted = true; } else if (pc) { l.odds = toAm(1 + win(out.odds) / (1 + pc / 100)); out.boosted = true; }
     }

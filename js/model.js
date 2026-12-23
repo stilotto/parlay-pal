@@ -6,9 +6,11 @@ export const dec = a => (a > 0 ? 1 + a / 100 : 1 + 100 / -a);
 export const toAm = d => (d >= 2 ? Math.round((d - 1) * 100) : Math.round(-100 / (d - 1)));
 export const implied = a => 1 / dec(a);
 const VIG = 1.045;
-export const fair = a => clamp(implied(a) / VIG, 0.005, 0.995);
+const FUTURE_VIG = 1.25; // books keep far more on season-long bets
+export const fair = (a, vig = VIG) => clamp(implied(a) / vig, 0.0001, 0.995);
 export const fmtOdds = a => (a == null || !isFinite(a) ? '—' : (a > 0 ? '+' : '') + Math.round(a));
 export const money = (v, sign = false) => {
+  if (Math.abs(v) < 0.005) v = 0;
   const s = Math.abs(v) >= 1000 ? Math.round(Math.abs(v)).toLocaleString() : Math.abs(v).toFixed(2).replace(/\.00$/, '');
   return (v < 0 ? '−' : sign && v > 0 ? '+' : '') + '$' + s;
 };
@@ -51,13 +53,13 @@ export function elapsed(ev) {
 // parlay's odds when the leg odds were left blank.
 export function priors(slip) {
   const n = slip.legs.length;
-  const known = slip.legs.map(l => (l.odds != null && isFinite(l.odds) ? fair(l.odds) : null));
+  const known = slip.legs.map(l => (l.odds != null && isFinite(l.odds) ? fair(l.odds, l.future ? FUTURE_VIG : VIG) : null));
   const unk = known.filter(x => x == null).length;
   let fill = 0.5;
   if (unk && slip.odds != null) {
     const prodK = known.reduce((a, b) => (b == null ? a : a * b), 1);
     const pp = implied(slip.odds) / Math.pow(VIG, n);
-    fill = clamp(Math.pow(clamp(pp / prodK, 1e-6, 1), 1 / unk), 0.02, 0.98);
+    fill = clamp(Math.pow(clamp(pp / prodK, 1e-6, 1), 1 / unk), 0.0005, 0.98);
   }
   // Same-game legs move together, so the parlay's own price beats multiplying the legs.
   const ids = slip.legs.map(l => l.eventId).filter(Boolean);
