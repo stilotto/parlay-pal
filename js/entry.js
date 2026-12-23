@@ -2,6 +2,7 @@
 import { LEAGUES, statDef, scoreboard, roster, ymd } from './espn.js';
 import { S, save, uid } from './store.js';
 import { dec, toAm, fmtOdds, money, evalSlip } from './model.js';
+import { readShots, matchBet, snapEv } from './scan.js';
 import { esc, openSheet, closeSheet, toast, haptic, reduced } from './fx.js';
 
 let B, P, onSaved;
@@ -19,7 +20,7 @@ export function legLabel(l) {
   if (d.yes) return `${l.player.name} ${d.verb}`;
   return `${l.player.name} ${l.side === 'under' ? 'under' : 'over'} ${l.line} ${d.name.toLowerCase()}`;
 }
-export const legSub = l => (l.kind === 'custom' ? 'Settle by hand' : `${l.ev.away.abbr} @ ${l.ev.home.abbr}`);
+export const legSub = l => (l.kind === 'custom' ? (l.future ? 'Season-long bet, you settle it' : 'You settle it') : `${l.ev.away.abbr} @ ${l.ev.home.abbr}`);
 
 const when = iso => {
   const d = new Date(iso), now = new Date();
@@ -57,11 +58,11 @@ export function openBuilder(saved) {
   onSaved = saved;
   B = { view: 'games', lg: S.prefs.lg || 'nfl', day: 0, game: null, team: 'away', q: '', prop: null, legs: [],
         stake: S.prefs.stake || 10, odds: null, oddsTouched: false };
-  openSheet(p => { P = p; P.onclick = onClick; P.oninput = onInput; render(); });
+  openSheet(p => { P = p; P.onclick = onClick; P.oninput = onInput; P.onchange = e => { if (e.target.id === 'shots') scan([...e.target.files]); }; render(); });
 }
 
 function render() {
-  const v = { games: vGames, game: vGame, prop: vProp, review: vReview, custom: vCustom }[B.view];
+  const v = { games: vGames, game: vGame, prop: vProp, review: vReview, custom: vCustom, scan: vScan }[B.view];
   P.innerHTML = `<div class="grab"></div>${v()}${tray()}`;
   P.scrollTop = 0;
   if (B.view === 'games') loadGames();
@@ -70,7 +71,7 @@ function render() {
 }
 
 function tray() {
-  if (!B.legs.length || B.view === 'review' || B.view === 'prop') return '';
+  if (!B.legs.length || B.view === 'review' || B.view === 'prop' || B.view === 'scan') return '';
   const n = B.legs.length;
   return `<div class="tray"><div class="tray-l"><b>${n}</b> leg${n > 1 ? 's' : ''} on your slip</div>
     <button class="btn hot" data-act="review">Review slip →</button></div>`;
@@ -86,6 +87,10 @@ function vGames() {
   const lgs = Object.values(LEAGUES).map(L =>
     `<button class="chip lgc ${B.lg === L.key ? 'on' : ''}" data-act="lg" data-k="${L.key}"><i>${L.icon}</i>${L.name}</button>`).join('');
   return `<div class="bh"><h2>New bet</h2><button class="x" data-act="close" aria-label="Close">✕</button></div>
+    ${B.legs.length ? '' : `<div class="shot"><label class="shot-main"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="12" y="4" width="24" height="40" rx="5" fill="#fff"/><path d="M17 13h14M17 20h10M17 27h14" stroke="#e01c63" stroke-width="3" stroke-linecap="round"/><path d="M4 14V6h8M44 14V6h-8M4 34v8h8M44 34v8h-8" fill="none" stroke="#ffd21f" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span><b>Use a screenshot</b><small>Bet slip or a bet you already placed</small></span><input type="file" id="shots" accept="image/*" multiple></label>
+      ${navigator.clipboard?.read ? '<button data-act="paste">Paste</button>' : ''}</div>
+    <h3>Or pick a game</h3>`}
     <div class="chips scroll">${lgs}</div><div class="chips scroll days">${days}</div>
     <div id="games" class="games"><div class="loading"><span></span><span></span><span></span></div></div>
     <button class="link" data-act="custom">Something else? Add it by hand</button>`;
@@ -181,6 +186,54 @@ function vProp() {
     <button class="btn hot wide" data-act="addprop">Add to slip</button>`;
 }
 
+/* ---------- screenshot ---------- */
+function vScan() {
+  const s = B.scan;
+  return `<div class="bh"><button class="x back" data-act="back" aria-label="Back">←</button><h2>${s.err ? 'That didn\'t work' : 'Reading your bet'}</h2><button class="x" data-act="close" aria-label="Close">✕</button></div>
+    <div class="scan ${s.err ? 'off' : ''}">${s.urls.map(u => `<img src="${u}" alt="Your screenshot">`).join('')}<i></i></div>
+    ${s.err ? `<p class="hint">${esc(s.err)}</p><label class="btn hot wide pick">Try another screenshot<input type="file" id="shots" accept="image/*" multiple></label><button class="link" data-act="back">Pick the game instead</button>`
+      : `<p class="say" id="say" role="status">Opening the screenshot</p><p class="hint">It's read right here on your phone. The picture isn't sent anywhere.</p>`}`;
+}
+async function scan(files) {
+  files = files.filter(f => f.type.startsWith('image/')).slice(0, 6);
+  if (!files.length) return;
+  B.scan?.urls.forEach(u => URL.revokeObjectURL(u));
+  const me = B, job = B.scan = { urls: files.map(f => URL.createObjectURL(f)), err: '', warn: [] };
+  B.view = 'scan';
+  render();
+  const here = () => B === me && B.scan === job && B.view === 'scan' && P.querySelector('.scan');
+  const say = t => { if (here()) document.getElementById('say').textContent = t; };
+  const fail = t => { if (here()) { job.err = t; render(); } };
+  try {
+    const bet = await readShots(files, say);
+    if (!here()) return;
+    if (bet.nBets > 1) return fail(`I see ${bet.nBets} bets in that screenshot. Crop it to one bet and try again.`);
+    if (!bet.legs.length) return fail('I couldn\'t find a bet in that picture. Make sure the pick, the odds and the wager are all showing.');
+    const legs = await matchBet(bet, say);
+    if (!here()) return;
+    if (bet.ref && S.slips.some(x => x.ref === bet.ref)) job.warn.push('This bet is already on your board.');
+    if (bet.count > 1 && bet.count !== legs.length) job.warn.push(`The slip says ${bet.count} legs and I found ${legs.length}. If it's a long one, choose all its screenshots together.`);
+    if (bet.stake == null) job.warn.push('I couldn\'t see the wager, so check the stake.');
+    if (bet.boosted) job.warn.push('Profit boost found. The payout uses the boosted odds and the chance uses the original ones.');
+    B.legs = legs; B.ref = bet.ref; B.game = null;
+    if (bet.stake != null) B.stake = bet.stake;
+    B.odds = legs.length > 1 || bet.boosted ? bet.odds : null;
+    B.view = 'review';
+    haptic();
+    render();
+  } catch (e) {
+    console.warn(e);
+    fail('Something went wrong reading that picture. Check your connection and try again.');
+  }
+}
+async function paste() {
+  try {
+    const files = [];
+    for (const it of await navigator.clipboard.read()) { const t = it.types.find(x => x.startsWith('image/')); if (t) files.push(await it.getType(t)); }
+    if (files.length) scan(files); else toast('Copy a screenshot first');
+  } catch { toast('Copy a screenshot first, then tap Paste'); }
+}
+
 /* ---------- custom ---------- */
 function vCustom() {
   return `<div class="bh"><button class="x back" data-act="back" aria-label="Back">←</button><h2>Add by hand</h2><button class="x" data-act="close" aria-label="Close">✕</button></div>
@@ -198,23 +251,24 @@ function vReview() {
     const hasLine = l.kind === 'spread' || l.kind === 'total' || (l.kind === 'prop' && !d?.yes);
     const ic = l.kind === 'prop' ? face(l.player.img, l.player.name) : l.kind === 'custom' ? `<span class="face mono">✎</span>`
       : l.kind === 'total' ? `<span class="face mono">${l.side === 'over' ? 'O' : 'U'}</span>` : logo((l.side === 'home' ? l.ev.home : l.ev.away).logo, (l.side === 'home' ? l.ev.home : l.ev.away).abbr, 'face');
-    return `<div class="rleg" style="--d:${i * 40}ms">${ic}<div class="rl-main"><b data-label="${i}">${esc(legLabel(l))}</b><small>${esc(legSub(l))}</small>
+    return `<div class="rleg" style="--d:${i * 40}ms">${ic}<div class="rl-main"><b data-label="${i}">${esc(legLabel(l))}</b><small>${esc(legSub(l))}</small>${l.check ? `<small class="chk">${esc(l.check)}. You can settle it by hand, or remove it and pick the game.</small>` : ''}
       <div class="rl-edit">${hasLine ? lineField('leg:' + i, l.line, d?.unit === 'yds' ? 1 : 0.5) : ''}${oddsField('leg:' + i, l.odds, n > 1 ? 'leg odds' : 'odds')}</div></div>
       <button class="x sm" data-act="rm" data-i="${i}" aria-label="Remove leg">✕</button></div>`;
   }).join('');
   const stakes = S.prefs.stakes.map(s => `<button class="chip ${+B.stake === s ? 'on' : ''}" data-act="stake" data-v="${s}">$${s}</button>`).join('');
   return `<div class="bh"><button class="x back" data-act="back" aria-label="Back">←</button><h2>${n > 1 ? n + '-leg parlay' : 'Your bet'}</h2><button class="x" data-act="close" aria-label="Close">✕</button></div>
+    ${B.scan && !B.scan.err ? `<div class="got"><img src="${B.scan.urls[0]}" alt=""><div><b>Got it. Quick check?</b>${B.scan.warn.map(w => `<p>${esc(w)}</p>`).join('') || '<p>Make sure this matches your bet.</p>'}</div></div>` : ''}
     <div class="rlegs">${legs || '<p class="note">No legs yet.</p>'}</div>
     <button class="link" data-act="more">+ Add another leg</button>
     <label class="lbl">Stake</label>
     <div class="chips wrap">${stakes}<div class="money-in"><span>$</span><input id="stake" inputmode="decimal" value="${B.stake}"></div></div>
-    ${n > 1 ? `<label class="lbl">Parlay odds <small>(from your app — same-game parlays get special odds)</small></label>${oddsField('total', B.odds, 'auto')}` : ''}
+    ${n > 1 || B.odds != null ? `<label class="lbl">${n > 1 ? 'Parlay odds <small>(from your app, since same-game parlays get special odds)</small>' : 'Payout odds <small>(after the boost)</small>'}</label>${oddsField('total', B.odds, 'auto')}` : ''}
     <div class="preview" id="preview"></div>
     <button class="btn hot wide big" data-act="save" ${n ? '' : 'disabled'}>Lock it in</button>`;
 }
 function totalOdds() {
-  if (B.legs.length === 1) return B.legs[0].odds;
   if (B.odds != null) return B.odds;
+  if (B.legs.length === 1) return B.legs[0].odds;
   if (B.legs.every(l => l.odds != null)) return toAm(B.legs.reduce((a, l) => a * dec(l.odds), 1));
   return null;
 }
@@ -238,10 +292,6 @@ function updatePreview() {
 const pct = p => (p < 0.01 ? '<1%' : p > 0.99 ? '>99%' : Math.round(p * 100) + '%');
 
 /* ---------- events ---------- */
-function snapEv(g) {
-  const t = x => ({ id: x.id, abbr: x.abbr, name: x.name, logo: x.logo, color: x.color });
-  return { name: g.name, home: t(g.home), away: t(g.away) };
-}
 function baseLeg(kind, side) {
   const g = B.game;
   return { id: uid(), kind, side, lg: g.lg, eventId: g.id, qdate: g.qdate, date: g.date, ev: snapEv(g) };
@@ -300,6 +350,7 @@ async function onClick(e) {
   if (a === 'close') return closeSheet();
   if (a === 'lg') { B.lg = b.dataset.k; S.prefs.lg = B.lg; save(); return render(); }
   if (a === 'day') { B.day = +b.dataset.i; return render(); }
+  if (a === 'paste') return paste();
   if (a === 'custom') { B.view = 'custom'; B.customOdds = null; return render(); }
   if (a === 'review') { B.view = 'review'; return render(); }
   if (a === 'more') { B.view = B.game ? 'game' : 'games'; return render(); }
@@ -371,7 +422,7 @@ async function onClick(e) {
     B.view = 'review';
     return render();
   }
-  if (a === 'rm') { B.legs.splice(+b.dataset.i, 1); return render(); }
+  if (a === 'rm') { B.legs.splice(+b.dataset.i, 1); if (B.legs.length < 2) B.odds = null; return render(); }
   if (a === 'stake') { B.stake = +b.dataset.v; document.getElementById('stake').value = B.stake; P.querySelectorAll('[data-act="stake"]').forEach(x => x.classList.toggle('on', x === b)); return updatePreview(); }
   if (a === 'save') {
     const s = draft();
@@ -379,6 +430,8 @@ async function onClick(e) {
     if (!(s.stake > 0)) { document.getElementById('stake').focus(); return toast('How much did you bet?'); }
     if (s.odds == null) { P.querySelector('input[data-k="total"], input[data-k^="leg:"]')?.focus(); return toast(B.legs.length > 1 ? 'Add the parlay odds from your app' : 'Add the odds'); }
     const slip = { id: uid(), created: Date.now(), stake: s.stake, odds: s.odds, oddsAuto: B.legs.length > 1 && B.odds == null, legs: B.legs };
+    if (B.ref) slip.ref = B.ref;
+    slip.legs.forEach(l => delete l.check);
     S.slips.unshift(slip);
     S.prefs.stake = s.stake; save();
     haptic();

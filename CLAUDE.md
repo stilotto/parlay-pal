@@ -22,6 +22,10 @@ build step, no npm dependencies. Google Fonts is the only other external request
   market definitions per sport.
 - `js/model.js`: odds math and the live hit-chance model.
 - `js/store.js`: localStorage persistence and backup export/import.
+- `js/scan.js`: screenshot entry. OCR on the device (vendored Tesseract in
+  `vendor/tesseract/`, loaded on first use), then matches teams and players to ESPN.
+- `js/sliptext.js`: pure parser from OCR text to a bet (FanDuel, DraftKings; bet
+  slips and placed bets). Run `node tests/sliptext.mjs` after changing it.
 - `js/mock.js`: demo mode. `?mock` seeds three bets and plays a scripted 2.5
   minute night (`PLAYS`), with pause / next play / replay in the demo bar.
 
@@ -42,4 +46,7 @@ build step, no npm dependencies. Google Fonts is the only other external request
   come from ESPN through `teamColor()`.
 - Must work at phone width and honor prefers-reduced-motion.
 - Test locally with `python3 -m http.server`, then open `/?mock`.
-- Phase 2 idea: read bet slip screenshots.
+- Wager and payout beat the printed odds when they disagree (boosted odds are
+  crossed out and misread). Boosted singles keep the original odds on the leg for
+  the chance and the boosted odds on the slip for the payout.
+- Futures and anything that can't be matched become `custom` legs settled by hand.

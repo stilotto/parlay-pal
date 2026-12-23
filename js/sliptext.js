@@ -1,0 +1,221 @@
+// Turns the text of a sportsbook screenshot (bet slip or placed bet) into a bet.
+// Pure functions: no DOM, no network, so this file can be tested in Node.
+
+export const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, ' and ')
+  .replace(/['’.]/g, '').replace(/[^a-z0-9+]+/g, ' ').replace(/\bst$/, 'state').trim();
+export function lev(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+const toDec = a => (a > 0 ? 1 + a / 100 : 1 + 100 / -a);
+const toAm = d => (d >= 2 ? Math.round((d - 1) * 100) : Math.round(-100 / (d - 1)));
+
+/* ---------- stats ---------- */
+// Order matters: combos first. null = a real market this app can't follow.
+const STATS = {
+  football: [[/pass(ing)?\W+(and|&|\+)?\W*rush/, null], [/rush\w*\W+(and |\+ ?)?rec\w*( y|$)/, 'rushrec'], [/(pass|rush|receiv)\w*\W+(att|comp)|longest|interception|kick|field goal/, null],
+    [/pass(ing)?\W+(td|touchdown)/, 'passtd'], [/touchdown|\btds?\b/, 'td'], [/pass(ing)?\W+y/, 'passyds'], [/rush(ing)?\W+y/, 'rushyds'], [/rec(eiving)?\W+y/, 'recyds'], [/receptions?|\brecs?\b/, 'rec']],
+  basketball: [[/(pts|points)\W+(and )?(\+ ?)?(reb|rebounds)\W+(and )?(\+ ?)?(ast|assists)|\bpra\b/, 'pra'], [/(pts|points|reb\w*|ast|assists)\W+(\+|and) ?\W*(pts|points|reb|ast|assists)|double|steal|block/, null],
+    [/three|3 ?-?pt|3 ?pointer/, '3pm'], [/points|\bpts\b/, 'pts'], [/rebounds?|\breb\b/, 'reb'], [/assists?|\bast\b/, 'ast']],
+  hockey: [[/power ?play|block|save/, null], [/shots? on goal|\bsog\b/, 'sog'], [/goal/, 'goal'], [/assists?/, 'ast'], [/points?|\bpts\b/, 'pts']],
+  baseball: [[/hits?\W+(\+ ?|and )?runs?\W+(\+ ?|and )?rbi/, 'hrr'], [/total bases|stolen|walk|allowed|earned|outs/, null], [/home runs?|\bhrs?\b/, 'hr'], [/strikeouts?/, 'k'], [/\brbis?\b/, 'rbi'], [/\bhits?\b/, 'hits']],
+};
+const YES = new Set(['td', 'goal', 'hr']);
+// → { stat, side, line } or null when we can't track it.
+export function statFor(sport, leg) {
+  const t = norm(`${leg.market} ${leg.sel}`);
+  if (/\b(first|1st|last|2nd|3rd|4th|half|quarter|period|inning)\b/.test(t)) return null;
+  const hit = STATS[sport]?.find(([re]) => re.test(t.replace(/\d+\+/g, ' ').replace(/\s+/g, ' ')));
+  if (!hit || !hit[1]) return null;
+  const stat = hit[1];
+  if (YES.has(stat)) return (leg.line ?? 0.5) === 0.5 && leg.side !== 'under' ? { stat, side: 'over', line: 0.5 } : null;
+  return leg.line == null ? null : { stat, side: leg.side === 'under' ? 'under' : 'over', line: leg.line };
+}
+const PROP = /touchdown|\btds?\b|yards|\byds\b|receptions|goal ?scorer|any ?time goal|shots on goal|assists|rebounds|threes|3-?pointers|three pointers|home runs?|strikeouts|\brbis?\b|player|to record|\bto score\b|(pts|points) (scored|o\/u)|\d\+ (points|pts|goals?|hits?|made)|\bhits\b|\bpoints\b.*\bover\b|alt(ernate)? (points|assists|rebounds)/i;
+const MARKET = [
+  ['ml', /^(money ?line|to win( the)?( game| match)?|match winner|game winner)\b/i],
+  ['spread', /^(alt(ernate)? )?(point )?(spread|spread betting|run line|puck line|handicap)\b/i],
+  ['total', /^(alt(ernate)? )?(game )?(total( points| goals| runs| match points)?|over\/under|total points o\/u)\b/i],
+];
+const FUTURE = /futures?\b|to make |to win (the )?(super|afc|nfc|al |nl |nba|nhl|mlb|world|stanley|division|east|west|conference|national)|champion|mvp|rookie|of the year|regular season wins|playoffs/i;
+
+/* ---------- lines ---------- */
+const NOISE = /^(bet ?slip|my bets|active|open|settled|live|details|share|reuse|rewards?|view rewards|profit boost|sgp|sgpx?\+?|parlay|single|straight|cash ?out.*|bet ids?:.*|placed:?.*|add (more|1|\d).*|an sgp|remove all.*|edit.*|keep.*|log ?in.*|\d{1,2}:\d\d ?([ap]m)?|.{0,2})$/i;
+const GAME = /^(.{2,40}?)\s+(@|vs?\.?|at)\s+(.{2,40})$/i;
+const ODDS = /(?:^|\s)([+\-−–—])\s?(\d{3,6})(?=$|\s|\))/g;
+const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const DOW = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+export function findDate(t, now = new Date()) {
+  const day = n => { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + n, 12); return d; };
+  const s = t.toLowerCase();
+  if (/\b(today|tonight)\b/.test(s)) return day(0);
+  if (/\btomorrow\b/.test(s)) return day(1);
+  let m = s.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? (\d{1,2})(?:st|nd|rd|th)?(?:,? (20\d\d))?/);
+  let mo, dd, yy;
+  if (m) { mo = MON.indexOf(m[1]); dd = +m[2]; yy = m[3]; }
+  else if ((m = s.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/)) && +m[1] <= 12 && +m[2] <= 31) { mo = m[1] - 1; dd = +m[2]; yy = m[3] && (m[3].length === 2 ? '20' + m[3] : m[3]); }
+  if (mo != null) {
+    const d = new Date(yy ? +yy : now.getFullYear(), mo, dd, 12);
+    if (!yy && d - now < -200 * 864e5) d.setFullYear(d.getFullYear() + 1);
+    if (!yy && d - now > 200 * 864e5) d.setFullYear(d.getFullYear() - 1);
+    return d;
+  }
+  m = s.match(/\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?,? (?:at )?\d{1,2}(:\d\d)? ?[ap]m/);
+  return m ? day((DOW.indexOf(m[1]) - now.getDay() + 7) % 7) : null;
+}
+const stripDate = t => t.replace(/[•·|»_~]+/g, ' ').replace(/\s[+*.,-]\s/g, ' ')
+  .replace(/\b(today|tonight|tomorrow)\b.*$/i, '').replace(/,?\s*\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?,? .*\d.*$/i, '')
+  .replace(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d.*$/i, '').replace(/\b\d{1,2}\/\d{1,2}\b.*$/, '')
+  .replace(/\b\d{1,2}:\d\d.*$/, '').replace(/[\s,.]+$/, '').trim();
+const cents = s => +s.replace(/,/g, '');
+const cap = s => s.toLowerCase().replace(/(^|[\s(-])([a-z])/g, (_, a, b) => a + b.toUpperCase()).replace(/\b(Afc|Nfc|Nfl|Nba|Nhl|Mlb|Mvp|Td|Sgp)\b/g, x => x.toUpperCase());
+const cleanSel = s => s.replace(ODDS, ' ').replace(/^[^A-Za-z0-9+\-−]+/, '').replace(/^[a-z©®@&]{1,2}\)?\s+(?=[A-Z])/, '').replace(/[^\w)%'.+]+$/, '').replace(/\s+/g, ' ').trim();
+
+function money(lines) {
+  let wager = null, payout = null;
+  const amt = s => [...s.matchAll(/\$\s?([\d,]+(?:\.\d\d)?)/g)].map(m => cents(m[1]));
+  const W = '(?:total )?(?:wager|stake|risk|bet amount|place bet|bet)', P = '(?:total |potential |est\\.? )?(?:payout|to pay|returns?|returned|paid)';
+  lines.forEach((l, i) => {
+    if (/cash ?out/i.test(l) && !/wager|payout|paid/i.test(l)) return;
+    let m = l.match(new RegExp(`\\b${W}\\b\\s*:?\\s*\\$\\s?([\\d,]+(?:\\.\\d\\d)?)`, 'i'));
+    if (m) wager ??= cents(m[1]);
+    m = l.match(new RegExp(`\\b${P}\\b\\s*:?\\s*\\$\\s?([\\d,]+(?:\\.\\d\\d)?)`, 'i'));
+    if (m) payout ??= cents(m[1]);
+    m = l.match(/\bto win\b\s*:?\s*\$\s?([\d,]+(?:\.\d\d)?)/i);
+    if (m && wager != null) payout ??= wager + cents(m[1]);
+    // "$10.00   $145.00" sitting above or below "TOTAL WAGER   PAYOUT"
+    if (/\b(wager|stake)\b.*\b(payout|to pay|paid|returned)\b/i.test(l) && !l.includes('$')) {
+      const a = [lines[i - 1], lines[i + 1]].map(x => amt(x || '')).find(x => x.length === 2);
+      if (a) { wager ??= a[0]; payout ??= a[1]; }
+    }
+  });
+  return { wager, payout };
+}
+
+/* ---------- main ---------- */
+// texts: one string per reading of the image, best first. Extra readings only add odds candidates.
+export function parseSlip(texts, now = new Date()) {
+  const lines = texts[0].split('\n').map(l => l.replace(/[−–—]/g, '-').replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const all = texts.join('\n').replace(/[−–—]/g, '-');
+  const out = { legs: [], future: false, warn: [] };
+  let { wager, payout } = money(lines);
+  if (wager == null || payout == null) for (const t of texts.slice(1)) { const m = money(t.split('\n')); wager ??= m.wager; payout ??= m.payout; }
+  out.stake = wager;
+  out.ref = (all.match(/bet id:?\s*([a-z0-9:\-\/]{8,})/i) || [])[1]?.toUpperCase() || null;
+  out.nBets = Math.max((texts[0].match(/\bwager\b/gi) || []).length, (texts[0].match(/bet id/gi) || []).length);
+  const cnt = all.match(/\b(\d{1,2})[ -]?(?:leg|pick|bet)s?\b/i);
+  out.count = cnt ? +cnt[1] : null;
+
+  // Games on the slip.
+  const games = [];
+  lines.forEach((l, i) => {
+    const m = stripDate(cleanSel(l)).match(GAME);
+    if (!m || /\bbowl\b|, [A-Z]{2}\b|\$|picks|same game/i.test(m[0])) return;
+    const near = [l, lines[i + 1], lines[i - 1]].filter(x => x && !/placed/i.test(x));
+    const clean = x => x.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9).']+$/g, '').replace(/^\d{1,3}\s(?=[A-Z])/, '');
+    games.push({ i, a: clean(m[1]), b: clean(m[3]), date: near.map(x => findDate(x, now)).find(Boolean) || null });
+  });
+  const isGame = new Set(games.map(g => g.i));
+  const bad = i => i < 0 || isGame.has(i) || NOISE.test(lines[i]) || !stripDate(lines[i]) || /\$|parlay|wager|payout/i.test(lines[i]);
+
+  // Legs: a market line ("Moneyline", "ANYTIME TOUCHDOWN SCORER") with its pick on the line above.
+  const used = new Set();
+  const lineOf = s => { let m = s.match(/(\d+)\+/); if (m) return +m[1] - 0.5; m = s.match(/\b(?:over|under|o|u)\s?(\d+(?:\.\d)?)/i); return m ? +m[1] : null; };
+  const push = (i, kind, sel, market, src) => {
+    const text = `${sel} ${market}`, od = [...src.matchAll(ODDS)].map(m => (m[1] === '+' ? 1 : -1) * +m[2]);
+    const sp = sel.match(/([+-]\s?\d{1,2}(?:\.\d)?)(?!\d)\s*$/) || sel.match(/\s([+-]\d{1,2}(?:\.\d)?)\b/);
+    if (kind === 'spread' && !sp) return;
+    out.legs.push({ i, kind, sel, market, odds: od[0] ?? null, side: /\bunder\b|\bu ?\d/i.test(text) ? 'under' : /\bover\b|\bo ?\d/i.test(text) ? 'over' : null,
+                    line: kind === 'spread' ? +sp[1].replace(/\s/g, '') : lineOf(sel) ?? lineOf(market), team: kind === 'ml' ? sel : kind === 'spread' ? sel.replace(sp[1], '').trim() : null });
+  };
+  lines.forEach((l, i) => {
+    if (used.has(i) || isGame.has(i) || NOISE.test(l) || /\$|parlay\b/i.test(l)) return;
+    const c = cleanSel(l);
+    let kind = MARKET.find(([, re]) => re.test(c) && !FUTURE.test(c))?.[0];
+    if (!kind && PROP.test(c) && !FUTURE.test(c)) kind = 'prop';
+    if (!kind) return;
+    // Pick and market on one line: "Josh Allen Anytime TD Scorer", "Mahomes Over 249.5 Passing Yards"
+    const bare = c.replace(/any ?time|touchdown|goal|scorer|player|to (record|score)( an?)?|alt(ernate)?|total|over|under|yards?|yds|passing|rushing|receiving|receptions|points|assists|rebounds|shots on|home runs?|strikeouts|td|o\/u|\d+(\.\d)?\+?|made threes|threes|hits|\W/gi, '');
+    const up = !bad(i - 1) && !used.has(i - 1) ? cleanSel(lines[i - 1]) : '';
+    if (kind === 'prop' && (!up || !/[a-z]{3}/i.test(up)) && bare.length < 4) return;
+    const alone = kind === 'prop' && bare.length >= 4 && (!up || /[A-Z][a-z]+ [A-Z]/.test(c) && PROP.test(up));
+    if (alone) { used.add(i); return push(i, kind, c, '', l); }
+    if (!up) return;
+    used.add(i); used.add(i - 1);
+    push(i, kind, up, c, lines[i - 1] + ' ' + l);
+  });
+  if (!out.legs.length) lines.forEach((l, i) => { // no market words: "Over 48.5" or "Chiefs -3.5"
+    if (bad(i)) return;
+    const c = cleanSel(l);
+    if (/^(over|under) \d+(\.\d)?$/i.test(c)) push(i, 'total', c, '', l);
+    else if (games.length && /^[A-Za-z].* [+-]\d{1,2}(\.\d)?$/.test(c)) push(i, 'spread', c, '', l);
+  });
+  // Tie each leg to a game: the next one below, or the one above when games are headings.
+  const headings = games.length && out.legs.length && games[0].i < out.legs[0].i;
+  for (const l of out.legs) l.game = (headings ? games.filter(g => g.i < l.i).pop() : games.find(g => g.i > l.i)) || (games.length === 1 ? games[0] : null);
+
+  // Season-long bets have no game to follow.
+  if (!out.legs.length && FUTURE.test(all)) {
+    const k = lines.findIndex(l => FUTURE.test(l) && !/futures?\b/i.test(l));
+    const what = k >= 0 ? cleanSel(lines[k]).replace(/\.+$/, '') : '', who = k > 0 && !bad(k - 1) ? cleanSel(lines[k - 1]) : '';
+    const when = lines.filter(l => !/placed|bet id/i.test(l)).map(l => findDate(l, now)).filter(Boolean).pop();
+    const title = [who, what === what.toUpperCase() ? cap(what).replace(/ (To|Make|Win|The|Of) /g, x => x.toLowerCase()).replace(/^(To|Win|Make) /, x => x.toLowerCase()) : what].filter(Boolean).join(' ').replace(/ to make /, ' to make ');
+    if (title) { out.legs.push({ kind: 'custom', future: true, sel: title, market: '', odds: null, date: when || null }); out.future = true; }
+  }
+
+  // Odds. Wager and payout are the most reliable numbers, so they win over misread odds.
+  const cand = [...new Set([...all.matchAll(ODDS)].map(m => (m[1] === '+' ? 1 : -1) * +m[2]))].filter(a => Math.abs(a) >= 100);
+  if (wager > 0 && payout > wager) {
+    const d = payout / wager;
+    out.odds = cand.find(a => Math.abs(toDec(a) / d - 1) < 0.012) ?? toAm(d);
+  } else {
+    const head = lines.find(l => /parlay|\bleg\b|picks/i.test(l) && new RegExp(ODDS.source).test(l));
+    out.odds = head ? [...head.matchAll(ODDS)].map(m => (m[1] === '+' ? 1 : -1) * +m[2]).pop() : out.legs.length === 1 ? out.legs[0].odds ?? cand[0] ?? null : null;
+  }
+  if (out.legs.length === 1) {
+    const l = out.legs[0];
+    l.odds = out.odds;
+    // Profit boost: the original price is the fair guide to the real chance.
+    if (/boost/i.test(all) || cand.some(a => a !== out.odds)) {
+      const pc = +(all.match(/boost\W{0,6}(\d{2,3})\s?%/i) || [])[1] || null, win = x => toDec(x) - 1;
+      const orig = cand.find(a => a !== out.odds && (pc ? [1 + pc / 100] : [1.1, 1.2, 1.25, 1.3, 1.5, 2]).some(k => Math.abs(win(out.odds) / win(a) / k - 1) < 0.012));
+      if (orig) { l.odds = orig; out.boosted = true; } else if (pc) { l.odds = toAm(1 + win(out.odds) / (1 + pc / 100)); out.boosted = true; }
+    }
+  }
+  return out;
+}
+
+/* ---------- matching names ---------- */
+export function teamScore(text, t) {
+  const x = norm(text), full = norm(t.full), name = norm(t.name);
+  if (!x) return 0;
+  if (x === full || x === name) return 3;
+  if (full.startsWith(x + ' ')) return 2;
+  const xt = x.split(' '), ft = full.split(' ');
+  if (xt.length > 1 && xt[xt.length - 1] === ft[ft.length - 1]) return 2;
+  if (x.length > 5 && (lev(x, full) <= 2 || lev(x, name) <= 1)) return 1.7;
+  if (x === norm(t.abbr)) return 1.6;
+  return xt.length > 1 && xt.every(w => ft.includes(w)) ? 1.5 : 0;
+}
+export function findPlayer(text, list) {
+  const x = norm(text), words = x.split(' ');
+  let best = null, bs = 0;
+  for (const p of list) {
+    const n = norm(p.name).replace(/ (jr|sr|ii|iii|iv)$/, ''), w = n.split(' ');
+    let s = 0;
+    if ((' ' + x + ' ').includes(' ' + n + ' ')) s = 3;
+    else for (let i = 0; i + w.length <= words.length && s < 2; i++) {
+      const y = words.slice(i, i + w.length);
+      if (lev(y.join(' '), n) <= (n.length > 9 ? 2 : 1)) s = 2;
+      else if (y[0].length === 1 && y[0] === w[0][0] && y.slice(1).join(' ') === w.slice(1).join(' ')) s = 1.5;
+    }
+    if (s > bs) { bs = s; best = p; }
+  }
+  return best;
+}

@@ -85,7 +85,7 @@ const round = x => Math.round(x * 10) / 10;
 
 // What this leg still needs, in words.
 function needText(l, lr, e, res) {
-  if (l.kind === 'custom') return l.manual ? 'Marked by hand' : 'Tap to mark won or lost';
+  if (l.kind === 'custom') return l.manual ? 'Marked by hand' : l.future ? `Settles around ${new Date(l.date).toLocaleDateString([], { month: 'short', day: 'numeric' })}. Tap to mark it.` : 'Tap to mark won or lost';
   const st = lr.status, d = l.kind === 'prop' ? statDef(l.lg, l.stat) : null;
   if (st === 'void') return 'Doesn\'t count';
   if (res && st !== 'won' && st !== 'lost') return 'Bet was already decided';
@@ -165,7 +165,7 @@ function settle(slip, r) {
 const board = $('#board');
 function bucket(s, r) {
   if (s.result) return justDone.has(s.id) ? 'live' : 'settled';
-  const started = s.legs.some((l, i) => l.kind === 'custom' || ['live', 'won', 'lost', 'void'].includes(r.legs[i].status) || getEv(l)?.state === 'in');
+  const started = s.legs.some((l, i) => (l.kind === 'custom' && !l.future) || ['live', 'won', 'lost', 'void'].includes(r.legs[i].status) || getEv(l)?.state === 'in');
   return started ? 'live' : 'upcoming';
 }
 function paint() {
@@ -458,7 +458,7 @@ function paintLeg(li, l, lr, res, fresh) {
 /* ---------- interactions ---------- */
 $('#newBet').addEventListener('click', () => openBuilder(slip => {
   autoTab = false;
-  tab = slip.legs.some(l => l.kind === 'custom' || new Date(l.date) < Date.now()) ? 'live' : 'upcoming';
+  tab = slip.legs.some(l => (l.kind === 'custom' && !l.future) || new Date(l.date) < Date.now()) ? 'live' : 'upcoming';
   toast('Locked in. Good luck!');
   paint(); refresh();
   const el = board.querySelector(`.slip[data-id="${slip.id}"]`);
