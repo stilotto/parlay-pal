@@ -214,6 +214,7 @@ async function scan(files) {
     if (bet.ref && S.slips.some(x => x.ref === bet.ref)) job.warn.push('This bet is already on your board.');
     if (bet.count > 1 && bet.count !== legs.length) job.warn.push(`The slip says ${bet.count} legs and I found ${legs.length}. If it's a long one, choose all its screenshots together.`);
     if (bet.stake == null) job.warn.push('I couldn\'t see the wager, so check the stake.');
+    job.warn.push(...bet.warn);
     if (bet.boosted) job.warn.push('Profit boost found. The payout uses the boosted odds and the chance uses the original ones.');
     B.legs = legs; B.ref = bet.ref; B.game = null;
     if (bet.stake != null) B.stake = bet.stake;

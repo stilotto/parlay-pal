@@ -14,4 +14,23 @@ assert.equal(statFor('football', b.legs[0]).stat, 'td');
 assert.deepEqual(statFor('hockey', b.legs[2]), { stat: 'pts', side: 'over', line: 0.5 });
 assert.match(b.legs[2].sel, /McDavid/);
 assert.equal(statFor('football', { sel: 'Josh Allen', market: 'First Touchdown Scorer', line: null }), null);
+// Real OCR output from BetMGM: parlay slip, same-game parlay slip, placed bet.
+const short = b => [b.stake, b.odds, b.count, ...b.legs.map(l => [l.sel, l.odds, l.line, l.game?.a, l.game?.b, statFor('football', l)?.stat].join('|'))];
+b = parseSlip(['Parlays AN\n2 Legs (i) +1149 $1.00\nView parlay “ Payout: $12.50\nStraights (2) A\nx Yes +155\nSaquon Barkley to score 1+\nTDs\nHouston Texans @ Philadelphia\nEagles\nStake\nx Yes +390\nCaleb Williams to score 1+\nTDs\nGreen Bay Packers @ Chicago\nBears\nStake\nXX) Clear All 5%\nTotal stake $1.00\nTotal payout $12.50\nPlace Bet $1.00'], now);
+assert.deepEqual(short(b), [1, 1149, 2, 'Saquon Barkley to score 1+ TDs|155|0.5|Houston Texans|Philadelphia Eagles|td', 'Caleb Williams to score 1+ TDs|390|0.5|Green Bay Packers|Chicago Bears|td']);
+b = parseSlip(['1m1:01 RRR 7:2\nAccount Balance\nDeposit $99.99 Close\nParlays A\n2 Legs (D +1150 $1.00\nGreen Bay Packers @ Chicago )\nBears\nPayout: $12.50\nHide selections ~ Add promo\nx Yes\nLuther Burden Ill to score 1+ TDs\nx Yes\nSam Roush to score 1+ TDs\nEdit picks\nStraights (2) A\nx Yes +145\nLuther Burden Ill to score\n1+ TDs\nGreen Bay Packers @ Chicago\nBears\nStake\nx Yes +300\nSam Roush to score 1+ TDs\nStake\nTotal stake $1.00\nTotal payout $12.50\nPlace Bet $1.00'], now);
+assert.deepEqual(short(b), [1, 1150, 2, 'Luther Burden Ill to score 1+ TDs|145|0.5|Green Bay Packers|Chicago Bears|td', 'Sam Roush to score 1+ TDs|300|0.5|Green Bay Packers|Chicago Bears|td']);
+assert.equal(b.nBets, 1);
+const PLACED = 'My Bets Close\nLive Open (3) Settled\n2 Legs +1350\nDarnell Washington to score 1+ TDs - Yes | Jaylen Warren to score 1+\nTDs - Yes\n';
+const FOOT = 'Stake: $0.25 Potential payout: $3.63\nPA - 12/23/26 - 11:02AM\n(} Bet slip ID: 2TEST00000';
+b = parseSlip([PLACED + 'Hide legs ~\nO Darnell Washington to score 1+ TDs - Yes\n© Jaylen Warren to score 1+ TDs - Yes\nCarolina Panthers @ Pittsburgh Steelers\n12/27/26 - 1:00 PM\n' + FOOT], now);
+assert.deepEqual(short(b), [0.25, 1350, 2, 'Darnell Washington to score 1+ TDs||0.5|Carolina Panthers|Pittsburgh Steelers|td', 'Jaylen Warren to score 1+ TDs||0.5|Carolina Panthers|Pittsburgh Steelers|td']);
+assert.deepEqual([b.ref, b.legs[0].game.date.getDate(), b.legs[1].game.date.getDate()], ['2TEST00000', 27, 27]);
+b = parseSlip([PLACED + 'Show legs ~\n' + FOOT], now); // legs closed: no teams on screen
+assert.deepEqual([b.legs.length, b.legs[0].game, b.warn.length], [2, null, 1]);
+// One of the straights has the money on it, not the parlay.
+b = parseSlip(['Parlays\n2 Legs +1149 Stake\nView parlay\nStraights (2)\nx Yes +155 $5.00\nSaquon Barkley to score 1+\nTDs\nHouston Texans @ Philadelphia\nEagles\nPayout: $12.75\nx Philadelphia Eagles -3.5 -110 Stake\nSpread\nHouston Texans @ Philadelphia\nEagles\nTotal stake $5.00\nTotal payout $12.75'], now);
+assert.deepEqual([b.legs.length, b.stake, b.odds, b.count], [1, 5, 155, null]);
+b = parseSlip(['Parlays\n3 Legs +900 $1.00\nPayout: $10.00\nStraights (3)\nx Philadelphia Eagles -3.5 -110 Stake\nSpread\nHouston Texans @ Philadelphia\nEagles\nx Over 6.5 +100 Stake\nTotal Goals\nEdmonton Oilers @ Calgary Flames\nx Chicago Bears +120 Stake\nMoney Line\nGreen Bay Packers @ Chicago\nBears\nTotal stake $1.00\nTotal payout $10.00'], now);
+assert.deepEqual(b.legs.map(l => [l.kind, l.team, l.side, l.line, l.game.b].join()), ['spread,Philadelphia Eagles,,-3.5,Philadelphia Eagles', 'total,,over,6.5,Calgary Flames', 'ml,Chicago Bears,,,Chicago Bears']);
 console.log('ok');

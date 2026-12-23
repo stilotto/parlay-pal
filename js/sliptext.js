@@ -98,6 +98,91 @@ function money(lines) {
   return { wager, payout };
 }
 
+/* ---------- BetMGM ---------- */
+// The slip lists a parlay, then every leg again under "Straights" with its own price. A pick
+// ("Yes", "Over 4.5") sits above its market, and long lines wrap. My Bets has "market - pick".
+const MGM = /\bstraights? ?\(\d|bet ?slip id|(view|hide) (parlay|selections)|(show|hide) legs|\byes\b.*\n.*\bto (score|record)\b|\bto (score|record)\b.*- ?(yes|no)\b/i;
+const MGM_STOP = /^\W*(total (stake|payout)|place bet)|clear all/i;
+const lastOdds = l => { const m = [...l.matchAll(ODDS)].pop(); return m ? (m[1] === '+' ? 1 : -1) * +m[2] : null; };
+function mgmLeg(pick, market, odds) {
+  market = market.replace(/\s+/g, ' ').trim();
+  const base = { odds, side: null, line: null, team: null }, yn = pick.match(/^(yes|no)$/i);
+  if (yn) {
+    const no = /no/i.test(yn[1]), m = market.match(/(\d+)\+/);
+    return { ...base, kind: 'prop', sel: market + (no ? ': No' : ''), market: '', side: no ? 'under' : 'over', line: m ? m[1] - 0.5 : null };
+  }
+  const ou = pick.match(/\b(over|under)\s?(\d+(?:\.\d)?)/i), sp = pick.match(/^(.*[a-z].*?)\s([+-]\s?\d{1,2}(?:\.\d)?)$/i);
+  if (ou) {
+    const team = /^(total|game total|totals?( points| goals| runs)?|over\/under)\b/i.test(market) || !market;
+    return { ...base, kind: team ? 'total' : 'prop', sel: pick, market, side: ou[1].toLowerCase(), line: +ou[2] };
+  }
+  if (sp) return { ...base, kind: 'spread', sel: pick, market, team: sp[1].trim(), line: +sp[2].replace(/\s/g, '') };
+  if (!market || /money ?line|to win|winner/i.test(market)) return { ...base, kind: 'ml', sel: pick, market, team: pick };
+  return { ...base, kind: 'prop', sel: pick, market, line: +(`${pick} ${market}`.match(/(\d+)\+/)?.[1] ?? NaN) - 0.5 || null };
+}
+function parseMgm(text, now) {
+  const lines = text.split('\n').map(l => l.replace(/[−–—]/g, '-').replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const placed = /my bets|potential payout|bet ?slip id/i.test(text);
+  const legs = [], staked = [];
+  let cur = null, open = null, game = null, straight = false, summary = '', inSum = false, parlayStake = false;
+  const strip = l => l.replace(ODDS, ' ').replace(/\$[\d,.]+/g, ' ').replace(/\bstake\b/i, ' ').replace(/^\W*(?:[x×©®oq@0]{1,2}\W+)?(?=\w)/i, '').replace(/[^\w)%+.]+$/, '').replace(/\s+/g, ' ').trim();
+  const done = () => { if (open) { legs.push({ ...mgmLeg(open.pick, open.market.join(' '), open.odds), game: cur, straight, staked: open.staked }); open = null; } };
+  // "Saquon Barkley to score 1+ TDs - Yes"
+  const split = t => { const m = t.match(/^(.{4,}?) - ((?:yes|no|over|under)\b.*|[^-]+)$/i); return m && mgmLeg(m[2].trim(), m[1], null); };
+  let half = '';
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i], c = strip(l);
+    if (placed ? /^\W*(stake:|potential payout|cash ?out)|bet ?slip id/i.test(l) : MGM_STOP.test(l)) break;
+    if (/^\W*parlays?\b/i.test(l) || /^\W*(stake:|cash ?out)/i.test(l)) { done(); continue; }
+    if (/straights? ?\(?\d?/i.test(l) && !/\bto\b/.test(l)) { done(); straight = true; cur = null; game = null; continue; }
+    if (/(show|hide) legs|(view|hide) (parlay|selections)|edit picks|add promo/i.test(l)) { done(); inSum = false; half = ''; game = null; if (/payout/i.test(l)) parlayStake = true; continue; }
+    if (/\b\d{1,2} (legs|picks)\b/i.test(l)) { inSum = placed; if (l.includes('$')) parlayStake = true; continue; }
+    const g = stripDate(c).match(GAME);
+    if (g && !l.includes('|')) {
+      done();
+      const w = x => x.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9.']+$/g, '');
+      game = { i, a: w(g[1]), b: w(g[3]), date: findDate(l, now) };
+      const wait = legs.filter(x => !x.game && x.straight === straight);
+      if (wait.length) { wait.forEach(x => { x.game = game; }); cur = null; } else cur = game;
+      inSum = false; half = '';
+      continue;
+    }
+    if (game && !open) {
+      const d = /^[A-Z]{2} \W/.test(l) ? null : findDate(l, now);
+      if (d) { game.date ??= d; game = null; continue; }
+      // the end of a wrapped team name
+      if (/^[A-Za-z][A-Za-z.' ]{2,22}$/.test(c) && l.replace(/\W+$/, '') === c && !/^(yes|no|stake|close|payout)$/i.test(c)) { game.b += ' ' + c; game = null; continue; }
+    }
+    if (inSum) { summary += ' ' + l; if (!l.includes('|') || placed) { const nx = lines[i + 1] || ''; if (/^\W*[o©®@0q]\W* [A-Z]/i.test(nx)) inSum = false; } continue; }
+    if (placed) {
+      half = (half + ' ' + c).trim();
+      const leg = split(half);
+      if (leg) { legs.push({ ...leg, game: cur, straight }); half = ''; } else if (half.length > 90 || !/\b(to|total|money|over|under|spread|\d\+)/i.test(half)) half = '';
+      continue;
+    }
+    if (/payout/i.test(l)) { if (!straight) parlayStake = true; continue; }
+    const odds = lastOdds(l);
+    if (/^(yes|no)$/i.test(c) || (odds != null && Math.abs(odds) >= 100 && c) || /^(over|under) \d+(\.\d)?$/i.test(c)) {
+      done(); game = null; open = { pick: c, market: [], odds, staked: l.includes('$') };
+    } else if (open) {
+      if (l.includes('$')) open.staked = true;
+      if (odds != null && Math.abs(odds) >= 100) open.odds ??= odds;
+      if (/[a-z0-9]{2}/i.test(c)) open.market.push(c);
+    }
+  }
+  done();
+  if (!legs.length && summary) for (const t of summary.split('|')) { const leg = split(t.trim()); if (leg) legs.push({ ...leg, game: cur || game }); }
+  // The parlay's own list and "Straights" repeat each other: merge, keeping price and game.
+  const out = [];
+  for (const l of legs) {
+    const k = norm(`${l.sel} ${l.market}`), was = out.find(x => lev(norm(`${x.sel} ${x.market}`), k) <= 1 && x.side === l.side && x.line === l.line && (!x.game || !l.game || norm(x.game.a) === norm(l.game.a)));
+    if (was && straight) { was.odds ??= l.odds; was.game = l.game || was.game; was.staked ||= l.staked; } else out.push(l);
+  }
+  for (const l of out) if (l.staked) staked.push(l);
+  const single = !parlayStake && staked.length === 1;
+  return { legs: single ? staked : out, bets: placed ? 0 : staked.length + (parlayStake ? 1 : 0), single };
+}
+
 /* ---------- main ---------- */
 // texts: one string per reading of the image, best first. Extra readings only add odds candidates.
 export function parseSlip(texts, now = new Date()) {
@@ -107,10 +192,20 @@ export function parseSlip(texts, now = new Date()) {
   let { wager, payout } = money(lines);
   if (wager == null || payout == null) for (const t of texts.slice(1)) { const m = money(t.split('\n')); wager ??= m.wager; payout ??= m.payout; }
   out.stake = wager;
-  out.ref = (all.match(/bet id:?\s*([a-z0-9:\-\/]{8,})/i) || [])[1]?.toUpperCase() || null;
-  out.nBets = Math.max((texts[0].match(/\bwager\b/gi) || []).length, (texts[0].match(/bet id/gi) || []).length);
+  out.ref = (all.match(/bet (?:slip )?id:?\s*([a-z0-9:\-\/]{8,})/i) || [])[1]?.toUpperCase() || null;
+  out.nBets = Math.max((texts[0].match(/\bwager\b/gi) || []).length, (texts[0].match(/bet (slip )?id/gi) || []).length, (texts[0].match(/\bstake:/gi) || []).length);
   const cnt = all.match(/\b(\d{1,2})[ -]?(?:leg|pick|bet)s?\b/i);
   out.count = cnt ? +cnt[1] : null;
+
+  const mgm = MGM.test(texts[0]);
+  if (mgm) {
+    let m = parseMgm(texts[0], now);
+    if (texts[1] && m.legs.length < (out.count ?? 1) && !m.single) { const n = parseMgm(texts[1], now); if (n.legs.length > m.legs.length) m = n; }
+    out.legs = m.legs;
+    out.nBets = Math.max(out.nBets, m.bets);
+    if (m.single) out.count = null;
+    if (out.legs.some(l => !l.game)) out.warn.push('In BetMGM, open the legs so the teams show, then take the screenshot.');
+  }
 
   // Games on the slip.
   const games = [];
@@ -134,7 +229,7 @@ export function parseSlip(texts, now = new Date()) {
     out.legs.push({ i, kind, sel, market, odds: od[0] ?? null, side: /\bunder\b|\bu ?\d/i.test(text) ? 'under' : /\bover\b|\bo ?\d/i.test(text) ? 'over' : null,
                     line: kind === 'spread' ? +sp[1].replace(/\s/g, '') : lineOf(sel) ?? lineOf(market), team: kind === 'ml' ? sel : kind === 'spread' ? sel.replace(sp[1], '').trim() : null });
   };
-  lines.forEach((l, i) => {
+  if (!mgm) lines.forEach((l, i) => {
     if (used.has(i) || isGame.has(i) || NOISE.test(l) || /\$|parlay\b/i.test(l)) return;
     const c = cleanSel(l);
     let kind = MARKET.find(([, re]) => re.test(c) && !FUTURE.test(c))?.[0];
@@ -158,7 +253,7 @@ export function parseSlip(texts, now = new Date()) {
   });
   // Tie each leg to a game: the next one below, or the one above when games are headings.
   const headings = games.length && out.legs.length && games[0].i < out.legs[0].i;
-  for (const l of out.legs) l.game = (headings ? games.filter(g => g.i < l.i).pop() : games.find(g => g.i > l.i)) || (games.length === 1 ? games[0] : null);
+  if (!mgm) for (const l of out.legs) l.game = (headings ? games.filter(g => g.i < l.i).pop() : games.find(g => g.i > l.i)) || (games.length === 1 ? games[0] : null);
 
   // Season-long bets have no game to follow.
   if (!out.legs.length && FUTURE.test(all)) {

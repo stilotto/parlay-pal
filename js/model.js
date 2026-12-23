@@ -59,6 +59,12 @@ export function priors(slip) {
     const pp = implied(slip.odds) / Math.pow(VIG, n);
     fill = clamp(Math.pow(clamp(pp / prodK, 1e-6, 1), 1 / unk), 0.02, 0.98);
   }
+  // Same-game legs move together, so the parlay's own price beats multiplying the legs.
+  const ids = slip.legs.map(l => l.eventId).filter(Boolean);
+  if (!unk && n > 1 && slip.odds != null && new Set(ids).size < ids.length) {
+    const k = Math.log(clamp(implied(slip.odds) / Math.pow(VIG, n), 1e-6, 0.98)) / Math.log(known.reduce((a, b) => a * b, 1));
+    if (k > 0 && isFinite(k)) return known.map(x => clamp(Math.pow(x, k), 0.001, 0.98));
+  }
   return known.map(x => x ?? fill);
 }
 

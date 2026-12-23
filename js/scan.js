@@ -51,7 +51,8 @@ export async function readShots(files, say) {
     main.push(a); extra.push((await w.recognize(c)).data.text);
     nBets = Math.max(nBets, parseSlip([a]).nBets);
   }
-  return { ...parseSlip([main.join('\n'), extra.join('\n')]), nBets };
+  const texts = [main.join('\n'), extra.join('\n')];
+  return { ...parseSlip(texts), nBets, texts };
 }
 
 export function snapEv(g) {

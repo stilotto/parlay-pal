@@ -24,7 +24,7 @@ build step, no npm dependencies. Google Fonts is the only other external request
 - `js/store.js`: localStorage persistence and backup export/import.
 - `js/scan.js`: screenshot entry. OCR on the device (vendored Tesseract in
   `vendor/tesseract/`, loaded on first use), then matches teams and players to ESPN.
-- `js/sliptext.js`: pure parser from OCR text to a bet (FanDuel, DraftKings; bet
+- `js/sliptext.js`: pure parser from OCR text to a bet (FanDuel, DraftKings, BetMGM; bet
   slips and placed bets). Run `node tests/sliptext.mjs` after changing it.
 - `js/mock.js`: demo mode. `?mock` seeds three bets and plays a scripted 2.5
   minute night (`PLAYS`), with pause / next play / replay in the demo bar.
@@ -49,4 +49,7 @@ build step, no npm dependencies. Google Fonts is the only other external request
 - Wager and payout beat the printed odds when they disagree (boosted odds are
   crossed out and misread). Boosted singles keep the original odds on the leg for
   the chance and the boosted odds on the slip for the payout.
+- BetMGM has its own parser (`parseMgm`). Its slip repeats parlay legs under
+  "Straights"; they are merged. Whichever has a stake typed in is the bet.
+- Same-game parlays: the parlay price sets the overall chance, leg prices only split it.
 - Futures and anything that can't be matched become `custom` legs settled by hand.
