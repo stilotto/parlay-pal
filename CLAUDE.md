@@ -24,7 +24,7 @@ build step, no npm dependencies. Google Fonts is the only other external request
 - `js/store.js`: localStorage persistence and backup export/import.
 - `js/scan.js`: screenshot entry. OCR on the device (vendored Tesseract in
   `vendor/tesseract/`, loaded on first use), then matches teams and players to ESPN.
-- `js/sliptext.js`: pure parser from OCR text to a bet (FanDuel, DraftKings, BetMGM; bet
+- `js/sliptext.js`: pure parser from OCR text to a bet (FanDuel, DraftKings, BetMGM, bet365; bet
   slips and placed bets). Run `node tests/sliptext.mjs` after changing it.
 - `js/xmas.js`: the Christmas greeting (canvas show, synthesized bells). Plays once per
   device (`localStorage` `parlaypal.xmas26`), replays from the footer and Settings, and
@@ -61,4 +61,6 @@ build step, no npm dependencies. Google Fonts is the only other external request
 - Same-game parlays: the parlay price sets the overall chance, leg prices only split it.
 - A screenshot with a wager or payout always yields a bet, even if the market is unknown
   (`why` flags it for checking); custom legs can be renamed on the review screen.
+- bet365 (`parse365`) returns every bet on the screen in `bets`; the review flow asks
+  "Which bet?". Bets already marked won or lost skip ESPN and go to Settled.
 - Futures and anything that can't be matched become `custom` legs settled by hand.

@@ -62,6 +62,7 @@ export function snapEv(g) {
 const plus = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 
 export async function matchBet(bet, say) {
+  if (bet.settled) return bet.legs.map(l => ({ id: uid(), kind: 'custom', lg: null, odds: l.odds, check: '', text: [l.sel, l.market.toLowerCase()].filter(Boolean).join(', '), date: new Date().toISOString() }));
   const boards = new Map(), rosters = new Map(), found = new Map();
   let reached = false;
   const day = d => {

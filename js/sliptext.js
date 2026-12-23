@@ -183,12 +183,91 @@ function parseMgm(text, now) {
   return { legs: single ? staked : out, bets: placed ? 0 : staked.length + (parlayStake ? 1 : 0), single };
 }
 
+/* ---------- bet365 ---------- */
+// My Bets lists many bets on one screen. Each starts "$3.00 Straight" (US) or "Bet Builder 11.00"
+// (decimal odds), then a pick with its market underneath.
+const B365_HEAD = /^\W*(?:[$€£]\s?([\d,]+\.\d\d) (?:straight|single|double|treble|trixie|parlay|same game|bet builder|\d+[ -](?:leg|fold|pick))|bet builder\b)/i;
+const B365 = t => /bet ?365/i.test(t) || t.split('\n').some(l => B365_HEAD.test(l));
+const B365_MKT = /\b\d-way\b|^(alt\w* )?(game )?(total|points?|goals?|assists?|rebounds?|shots|saves|threes|yards|receptions|touchdowns?|hits|strikeouts|corners|cards|money ?line|match result|full time result|to win|spread|point spread|handicap|puck line|run line|draw no bet|double chance|both teams|result|any ?time|first|last|player|passing|rushing|receiving|home runs?|pitcher|batter)\b/i;
+function parse365(text, now) {
+  const bets = [];
+  let cur = null;
+  for (const raw of text.split('\n')) {
+    const l = raw.replace(/[−–—]/g, '-').replace(/\s+/g, ' ').trim();
+    if (!l) continue;
+    const h = l.match(B365_HEAD);
+    if (h && !(cur && !h[1] && cur.lines.length < 2 && cur.stake != null)) {
+      cur = { stake: h[1] ? cents(h[1]) : null, lines: [], head: l };
+      bets.push(cur);
+      const g = stripDate(l.replace(B365_HEAD, '').replace(/^[a-z ]*?(?=[A-Z])/, '').replace(/\b(won|lost|void|share|cash out.*)$/i, '').trim()).match(GAME);
+      if (g) cur.lines.push(g[0]);
+    } else if (cur) cur.lines.push(l);
+    else if (/^\W*same game parlay\b/i.test(l)) bets.push(cur = { stake: null, lines: [l], head: '' });
+  }
+  return bets.map(b => {
+    const out = { legs: [], stake: b.stake, odds: null, settled: null, ref: null, count: null, future: false, warn: [] };
+    const body = [b.head, ...b.lines], am = l => { const m = [...l.matchAll(ODDS)].pop(); return m && +m[2] >= 100 ? (m[1] === '+' ? 1 : -1) * +m[2] : null; };
+    let payout = null, game = null, last = null, plain = [];
+    body.forEach((l, i) => {
+      const st = l.match(/(?:^|\s)(won|lost|void|push)$/i);
+      if (st) out.settled = { won: 'won', lost: 'lost' }[st[1].toLowerCase()] || 'void';
+      if (/^\W*returned\b/i.test(l)) out.settled ??= /\$0\.00/.test(l) ? 'lost' : 'won';
+      if (/^(wager|stake)\b/i.test(l)) {
+        const a = [l, body[i + 1] || '', body[i + 2] || ''].join(' ').match(/[$€£]\s?[\d,]+(\.\d\d)?/g)?.map(x => cents(x.replace(/[$€£\s]/g, ''))) || [];
+        out.stake ??= a[0] ?? null; if (a[1] > a[0]) payout = a[1];
+      }
+      if (/same game parlay|bet builder|\bparlay\b/i.test(l) || i === 0) {
+        out.odds ??= am(l);
+        const d = l.match(/\s(\d{1,4}\.\d\d)$/); if (d && +d[1] > 1 && !/[$€£]\s?[\d,.]+$/.test(l)) out.odds ??= toAm(+d[1]);
+      } else if (i < 3 && /^\d{1,4}\.\d\d$/.test(l) && +l > 1) out.odds ??= toAm(+l);
+    });
+    const rows = b.lines.filter(l => !/^\W*(same game parlay|bet builder|returned|wager|stake|return|to return|share|cash ?out|won|lost|void|open|edit bet)\b/i.test(l) && !/^[$€£\d.,\s]+$/.test(l) && !/^\W*[$€£]/.test(l))
+      .map(l => ({ raw: l, t: l.replace(/^[^A-Za-z0-9]+/, '').replace(/^[a-z©®@¥]\s+(?=[A-Z0-9])/, '').replace(ODDS, ' ').replace(/\s+/g, ' ').trim(), odds: am(l) })).filter(r => r.t.length > 1);
+    for (let i = 0; i < rows.length; i++) {
+      const { t, odds } = rows[i], next = rows[i + 1]?.t || '', d = findDate(t, now), g = stripDate(t).match(GAME);
+      if (g && !/:|\d\+/.test(t)) {
+        const at = last = { i, a: g[1].trim(), b: g[3].trim(), date: d }, wait = out.legs.filter(x => !x.game);
+        // US lists put the game under its pick; Bet Builder puts it on top.
+        wait.forEach(x => { x.game = at; });
+        game = wait.length ? null : at;
+        continue;
+      }
+      if (d && !/[a-z]{4}.*:/i.test(t)) { if (last) last.date ??= d; continue; }
+      const mk = B365_MKT.test(next) && !/:/.test(next) && !/^(over|under)\b/i.test(next) ? next : '';
+      const pl = t.match(/^(.{3,}?): ?(\d+\+ .+|(?:over|under) .+)$/i), res = t.match(/^(?:match result|money ?line|full time result|to win|winner): ?(.+)$/i);
+      const leg = { i, odds, market: mk, sel: t, side: null, line: null, team: null, game: null };
+      const ou = t.match(/\b(over|under)\s(\d+(?:\.\d)?)/i), n = t.match(/(\d+)\+/), sp = t.match(/^(.*[a-z].*?)\s([+-]\d{1,2}(?:\.\d)?)$/i);
+      if (ou) { leg.side = ou[1].toLowerCase(); leg.line = +ou[2]; } else if (n) { leg.side = 'over'; leg.line = n[1] - 0.5; }
+      if (pl) leg.kind = 'prop';
+      else if (res) Object.assign(leg, { kind: 'ml', team: res[1], sel: res[1] + ' to win', market: '' });
+      else if (ou) leg.kind = !/corner|card|player|shots/i.test(mk + t) && /^(over|under)\b/i.test(t) && (!mk || /total|goals|points|runs/i.test(mk)) ? 'total' : 'prop';
+      else if (sp && !/scorer/i.test(mk)) Object.assign(leg, { kind: 'spread', team: sp[1], line: +sp[2] });
+      else if (/money ?line|to win|result/i.test(mk)) Object.assign(leg, { kind: 'ml', team: t, sel: t + ' to win', market: '' });
+      else if (PROP.test(`${t} ${mk}`)) leg.kind = 'prop';
+      else if (mk) leg.kind = 'prop';
+      else { if (/^[A-Z][A-Za-z.' ]{2,28}$/.test(t)) plain.push(t); continue; }
+      if (plain.length >= 2 && !game) game = { i, a: plain[plain.length - 2], b: plain[plain.length - 1], date: null };
+      if (game) leg.game = game;
+      out.legs.push(leg);
+      if (mk) i++;
+    }
+    if (out.stake > 0 && payout) { const d = payout / out.stake; if (out.odds == null || Math.abs(toDec(out.odds) / d - 1) > 0.012) out.odds = toAm(d); }
+    if (out.legs.length === 1) { out.odds ??= out.legs[0].odds; out.legs[0].odds = out.odds; }
+    return out;
+  }).filter(b => b.legs.length);
+}
+
 /* ---------- main ---------- */
 // texts: one string per reading of the image, best first. Extra readings only add odds candidates.
 export function parseSlip(texts, now = new Date()) {
   const lines = texts[0].split('\n').map(l => l.replace(/[−–—]/g, '-').replace(/\s+/g, ' ').trim()).filter(Boolean);
   const all = texts.join('\n').replace(/[−–—]/g, '-');
   const out = { legs: [], future: false, warn: [] };
+  if (B365(texts[0])) {
+    const bets = parse365(texts[0], now), again = texts[1] ? parse365(texts[1], now) : [];
+    if (again.length === bets.length) bets.forEach((b, i) => { b.odds ??= again[i].odds; b.stake ??= again[i].stake; b.settled ??= again[i].settled; if (b.legs.length === 1) b.legs[0].odds ??= b.odds; });
+    if (bets.length) return { ...bets[0], nBets: bets.length, bets };
+  }
   let { wager, payout } = money(lines);
   if (wager == null || payout == null) for (const t of texts.slice(1)) { const m = money(t.split('\n')); wager ??= m.wager; payout ??= m.payout; }
   out.stake = wager;
@@ -324,6 +403,7 @@ export function findPlayer(text, list) {
     else for (let i = 0; i + w.length <= words.length && s < 2; i++) {
       const y = words.slice(i, i + w.length);
       if (lev(y.join(' '), n) <= (n.length > 9 ? 2 : 1)) s = 2;
+      else if (words[i] === w[0] && w.length === 2 && words[i + 2] === w[1]) s = 1.4; // a middle name
       else if (y[0].length === 1 && y[0] === w[0][0] && y.slice(1).join(' ') === w.slice(1).join(' ')) s = 1.5;
     }
     if (s > bs) { bs = s; best = p; }

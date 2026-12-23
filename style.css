@@ -194,6 +194,11 @@ h1 { margin: 0; font: 900 34px/.9 var(--disp); }
 .demo button { min-height: 44px; padding: 0 10px; font-size: 15px; border-radius: 12px; font-weight: 800; background: var(--soft); }
 .demo [data-d="next"] { background: var(--yellow); }
 
+.picks { display: grid; gap: 8px; }
+.picks button { text-align: left; padding: 13px 16px; border-radius: 16px; background: var(--soft); border: 2px solid var(--line); }
+.picks span { display: flex; justify-content: space-between; align-items: center; } .picks b { font: 900 24px/1.1 var(--disp); } .picks i { font-style: normal; font-weight: 800; font-size: 14px; }
+.picks small { display: block; font-size: 14px; color: var(--mute); margin-top: 3px; }
+
 /* list view */
 #board.off > .slip { display: none; }
 #list { display: grid; gap: 8px; margin-bottom: 16px; }

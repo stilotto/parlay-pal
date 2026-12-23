@@ -1,6 +1,6 @@
 // node tests/sliptext.mjs
 import assert from 'node:assert/strict';
-import { parseSlip, statFor } from '../js/sliptext.js';
+import { parseSlip, statFor, findPlayer } from '../js/sliptext.js';
 const now = new Date(2026, 11, 23, 9);
 // Real OCR output from a FanDuel placed bet and a DraftKings bet slip.
 let b = parseSlip(["Pittsburgh Steelers +1160\n&) TO MAKE AFC CHAMPIONSHIP GAME...\n@® Cash out $0.62\nWager: $1.00 Payout: $17.60\nNFL Futures 2026-27 FEB 14, 2027, 6:35PM ET\nBET ID: US-PA:01TEST\nPLACED: AUG 29, 7:56AM ET", '+1100'], now);
@@ -40,4 +40,16 @@ assert.deepEqual([b.stake, b.odds, b.legs.length, b.legs[0].sel, b.legs[0].odds,
 b = parseSlip(['Coin toss heads +100\nSuper Fun Special\nWager: $5.00\nPayout: $10.00'], now);
 assert.deepEqual([b.stake, b.odds, b.legs[0].sel, !!b.legs[0].why, !!b.legs[0].future], [5, 100, 'Coin toss heads: Super Fun Special', true, false]);
 assert.equal(parseSlip(['Grocery list\nMilk\nEggs'], now).legs.length, 0);
+// Real OCR output from bet365: a US list of settled bets, and a European one with decimal odds.
+b = parseSlip(['My Bets\nTotal Cards 3-Way\nWager\n$2.00 $0.00\nReturned $0.00\n$3.00 Straight Share Lost\n% SAME GAME PARLAY +2000\nBenfica\nBarcelona\n¥ Match Result: Barcelona\nMoney Line 3-way\n+ Under 2 Goals\nTotal Goals\n¥ Over 7 Corners\nCorners 3-Way\n® Under 7 Cards\nTotal Cards 3-Way\nWager\n$3.00 $0.00\nReturned $0.00\n$2.00 Straight Benfica v Barcelona Lost'], now);
+assert.deepEqual([b.bets.length, b.stake, b.odds, b.settled, b.legs.map(l => `${l.kind}|${l.sel}|${l.market}`), b.legs[0].game.a, b.legs[0].game.b],
+  [1, 3, 2000, 'lost', ['ml|Barcelona to win|', 'total|Under 2 Goals|Total Goals', 'prop|Over 7 Corners|Corners 3-Way', 'prop|Under 7 Cards|Total Cards 3-Way'], 'Benfica', 'Barcelona']);
+b = parseSlip(['# bet365.com\nbet\n365\nAll Sports In-Play My Bets\nBet Builder\nMIN Wild @ TB Lightning\nAnthony Cirelli: 1+ Points\nMarco Rossi: 1+ Points\nPoir\nBet Builder\nCAR Hurricanes @ CAL Flames\nSebastian Antero Aho: 1+ Points\nMartin Necas: 1+ Points\nPoints',
+  'bet\n365\nMy Bets\nBet Builder\n11.00\nMIN Wild @ TB Lightning\nAnthony Cirelli: 1+ Points\nf\nMarco Rossi: 1+ Points\nPo\nWon\nBet Builder\n2.25\nCAR Hurricanes @ CAL Flames\nSebastian Antero Aho: 1+ Points\nMartin Necas: 1+ Points\nWon'], now);
+assert.deepEqual(b.bets.map(x => [x.odds, x.settled, x.legs.length, x.legs[0].game.b]), [[1000, 'won', 2, 'TB Lightning'], [125, 'won', 2, 'CAL Flames']]);
+assert.deepEqual(statFor('hockey', b.bets[1].legs[0]), { stat: 'pts', side: 'over', line: 0.5 });
+assert.equal(findPlayer(b.bets[1].legs[0].sel, [{ name: 'Martin Necas' }, { name: 'Sebastian Aho' }])?.name, 'Sebastian Aho');
+// bet365 layouts written from memory: an open US parlay across games.
+b = parseSlip(['My Bets\n$10.00 Parlay Share Cash Out $9.10\nPittsburgh Penguins +120\nMoney Line\nPittsburgh Penguins @ Boston Bruins\nOver 6.5 -110\nTotal Goals\nEdmonton Oilers @ Calgary Flames\nWager\n$10.00 $42.00'], now);
+assert.deepEqual([b.stake, b.odds, b.settled, b.legs.map(l => [l.kind, l.odds, l.line, l.game?.b].join())], [10, 320, null, ['ml,120,,Boston Bruins', 'total,-110,6.5,Calgary Flames']]);
 console.log('ok');

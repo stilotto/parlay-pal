@@ -189,6 +189,9 @@ function vProp() {
 /* ---------- screenshot ---------- */
 function vScan() {
   const s = B.scan;
+  if (s.picks) return `<div class="bh"><button class="x back" data-act="back" aria-label="Back">←</button><h2>Which bet?</h2><button class="x" data-act="close" aria-label="Close">✕</button></div>
+    <div class="picks">${s.picks.map((b, i) => `<button data-act="pickbet" data-i="${i}"><span><b>${b.legs.length > 1 ? b.legs.length + ' legs' : 'Single'}${b.odds != null ? ' ' + fmtOdds(b.odds) : ''}</b>${b.settled ? `<i>${{ won: 'Won', lost: 'Lost', void: 'Push' }[b.settled]}</i>` : ''}</span>
+      <small>${esc(b.legs.map(l => l.sel).join(', '))}</small>${b.legs[0].game ? `<small>${esc(`${b.legs[0].game.a} @ ${b.legs[0].game.b}`)}</small>` : ''}</button>`).join('')}</div>`;
   return `<div class="bh"><button class="x back" data-act="back" aria-label="Back">←</button><h2>${s.err ? 'That didn\'t work' : 'Reading your bet'}</h2><button class="x" data-act="close" aria-label="Close">✕</button></div>
     <div class="scan ${s.err ? 'off' : ''}">${s.urls.map(u => `<img src="${u}" alt="Your screenshot">`).join('')}<i></i></div>
     ${s.err ? `<p class="hint">${esc(s.err)}</p><label class="btn hot wide pick">Try another screenshot<input type="file" id="shots" accept="image/*" multiple></label><button class="link" data-act="back">Pick the game instead</button>`
@@ -207,25 +210,30 @@ async function scan(files) {
   try {
     const bet = await readShots(files, say);
     if (!here()) return;
-    if (bet.nBets > 1) return fail(`I see ${bet.nBets} bets in that screenshot. Crop it to one bet and try again.`);
+    if (bet.bets?.length > 1) { job.picks = bet.bets; return render(); }
+    if (bet.nBets > 1 && !bet.bets) return fail(`I see ${bet.nBets} bets in that screenshot. Crop it to one bet and try again.`);
     if (!bet.legs.length) return fail('I couldn\'t find a bet in that picture. Make sure the pick, the odds and the wager are all showing.');
-    const legs = await matchBet(bet, say);
-    if (!here()) return;
-    if (bet.ref && S.slips.some(x => x.ref === bet.ref)) job.warn.push('This bet is already on your board.');
-    if (bet.count > 1 && bet.count !== legs.length) job.warn.push(`The slip says ${bet.count} legs and I found ${legs.length}. If it's a long one, choose all its screenshots together.`);
-    if (bet.stake == null) job.warn.push('I couldn\'t see the wager, so check the stake.');
-    job.warn.push(...bet.warn);
-    if (bet.boosted) job.warn.push('Profit boost found. The payout uses the boosted odds and the chance uses the original ones.');
-    B.legs = legs; B.ref = bet.ref; B.game = null;
-    if (bet.stake != null) B.stake = bet.stake;
-    B.odds = legs.length > 1 || bet.boosted ? bet.odds : null;
-    B.view = 'review';
-    haptic();
-    render();
+    await finish(job, bet, say, here);
   } catch (e) {
     console.warn(e);
     fail('Something went wrong reading that picture. Check your connection and try again.');
   }
+}
+async function finish(job, bet, say, here) {
+  const legs = await matchBet(bet, say);
+  if (!here()) return;
+  if (bet.ref && S.slips.some(x => x.ref === bet.ref)) job.warn.push('This bet is already on your board.');
+  if (bet.count > 1 && bet.count !== legs.length) job.warn.push(`The slip says ${bet.count} legs and I found ${legs.length}. If it's a long one, choose all its screenshots together.`);
+  if (bet.stake == null) job.warn.push('I couldn\'t see the wager, so check the stake.');
+  job.warn.push(...bet.warn);
+  if (bet.boosted) job.warn.push('Profit boost found. The payout uses the boosted odds and the chance uses the original ones.');
+  if (bet.settled) job.warn.push(`This one is already marked ${bet.settled === 'void' ? 'void' : bet.settled}, so it goes straight to Settled.`);
+  B.legs = legs; B.ref = bet.ref; B.done = bet.settled || null; B.game = null;
+  if (bet.stake != null) B.stake = bet.stake;
+  B.odds = legs.length > 1 || bet.boosted ? bet.odds : null;
+  B.view = 'review';
+  haptic();
+  render();
 }
 async function paste() {
   try {
@@ -353,6 +361,12 @@ async function onClick(e) {
   if (a === 'lg') { B.lg = b.dataset.k; S.prefs.lg = B.lg; save(); return render(); }
   if (a === 'day') { B.day = +b.dataset.i; return render(); }
   if (a === 'paste') return paste();
+  if (a === 'pickbet') {
+    const me = B, job = B.scan, bet = job.picks[+b.dataset.i];
+    job.picks = null; render();
+    const here = () => B === me && B.scan === job && B.view === 'scan' && P.querySelector('.scan'), say = t => { if (here()) document.getElementById('say').textContent = t; };
+    return finish(job, bet, say, here).catch(e => { console.warn(e); if (here()) { job.err = 'Something went wrong finding that bet. Try again.'; render(); } });
+  }
   if (a === 'custom') { B.view = 'custom'; B.customOdds = null; return render(); }
   if (a === 'review') { B.view = 'review'; return render(); }
   if (a === 'more') { B.view = B.game ? 'game' : 'games'; return render(); }
@@ -433,6 +447,7 @@ async function onClick(e) {
     if (s.odds == null) { P.querySelector('input[data-k="total"], input[data-k^="leg:"]')?.focus(); return toast(B.legs.length > 1 ? 'Add the parlay odds from your app' : 'Add the odds'); }
     const slip = { id: uid(), created: Date.now(), stake: s.stake, odds: s.odds, oddsAuto: B.legs.length > 1 && B.odds == null, legs: B.legs };
     if (B.ref) slip.ref = B.ref;
+    if (B.done) { slip.manual = { status: B.done }; if (B.done === 'won' || B.legs.length === 1) B.legs.forEach(l => { l.manual = B.done; }); }
     slip.legs.forEach(l => delete l.check);
     S.slips.unshift(slip);
     S.prefs.stake = s.stake; save();

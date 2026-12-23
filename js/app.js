@@ -427,7 +427,9 @@ function update(el, s, r, prev, fresh) {
   fly(el, res ? (res.status === 'lost' ? 0.42 : 1) : Math.max(0.02, Math.min(1, p)));
   const pc = el.querySelector('.pct');
   pc.nextElementSibling.textContent = res ? (n > 1 ? 'legs hit' : '') : 'chance to win';
-  if (res) pc.textContent = n > 1 ? `${s.legs.filter(l => l.final?.status === 'won').length}/${n}` : res.status === 'won' ? 'Hit' : res.status === 'lost' ? 'Miss' : '';
+  const told = n < 2 || !res || s.legs.some(l => ['won', 'lost'].includes(l.final?.status)); // do we know which legs hit?
+  if (!told) { pc.textContent = res.status === 'lost' ? 'Miss' : ''; pc.nextElementSibling.textContent = ''; }
+  else if (res) pc.textContent = n > 1 ? `${s.legs.filter(l => l.final?.status === 'won').length}/${n}` : res.status === 'won' ? 'Hit' : res.status === 'lost' ? 'Miss' : '';
   else tween(pc, p * 100, pctN);
   const diff = prev && !res && seen.has(s.id) ? Math.round(p * 100) - Math.round(prev.p * 100) : 0;
   if (!fresh && !reduced && Math.abs(diff) >= 1) {
