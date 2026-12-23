@@ -52,4 +52,11 @@ assert.equal(findPlayer(b.bets[1].legs[0].sel, [{ name: 'Martin Necas' }, { name
 // bet365 layouts written from memory: an open US parlay across games.
 b = parseSlip(['My Bets\n$10.00 Parlay Share Cash Out $9.10\nPittsburgh Penguins +120\nMoney Line\nPittsburgh Penguins @ Boston Bruins\nOver 6.5 -110\nTotal Goals\nEdmonton Oilers @ Calgary Flames\nWager\n$10.00 $42.00'], now);
 assert.deepEqual([b.stake, b.odds, b.settled, b.legs.map(l => [l.kind, l.odds, l.line, l.game?.b].join())], [10, 320, null, ['ml,120,,Boston Bruins', 'total,-110,6.5,Calgary Flames']]);
+// Real OCR output from FanDuel My Bets: a same-game parlay with DETAILS open, then two bets with the parlay closed.
+b = parseSlip(["4:29\nOpen Settled Saved\nPA ol SD Live Cash Out\n2 Leg Same Game Parlay™ +899\n7 v\nC.STROUD HOU\nATD 7.0\n@® Cash out $1.00\nWager: $1.00 Payout: $9.99\n=) (™ Share & Reuse DETAILS A\n@D Follow bet on Lock Screen\nLPARAM 4 PTS PENDING\nSame Game Parlay” +899\nC.J. STROUD ANY TIME TOUCHDOWN SCORER, HOUSTON TEXANS -7.0\nSPREAD\nHouston Texans @ Philadelphia Eagles THU 8:15PM ET\nC.J. Stroud\nANY TIME TOUCHDOWN SCORER\n>) Houston Texans -7.0\nId SPREAD\nBET ID: US-PA:01TESTTESTTEST PLACED: 4:34PM ET\nHome Rewards My Bets Casino All Sports"], now);
+assert.deepEqual([b.stake, b.odds, b.count, b.nBets, b.legs.map(l => [l.kind, l.sel, l.team, l.line, l.game.a, l.game.date.getDate()].join('|'))],
+  [1, 899, 2, 1, ['prop|C.J. Stroud|||Houston Texans|24', 'spread|Houston Texans -7.0|Houston Texans|-7|Houston Texans|24']]);
+assert.equal(statFor('football', b.legs[0]).stat, 'td');
+b = parseSlip(["4:59\nOpen Settled Saved\ni Rewards Points awarded once bet settles.\nPA vv op oO Live Cash Out\n2 Leg Same Game Parlay™ +899\n2\nC.STROUD HOU\nATD 7.0\n@® Cash out $1.00\nWager: $1.00 Payout: $9.99\n=) (™ Share & Reuse DETAILS vv\nPittsburgh Steelers +440 +660\n2) TO MAKE AFC DIVISIONAL ROUND 20...\n@® Cash out $1.01\nWager: $1.00 Payout: $7.60\n=) (™ Share & Reuse DETAILS A\nLPARAM 4 PTS PENDING ® PROFIT BOOST 50%\nHome Rewards My Bets Casino All Sports"], now);
+assert.deepEqual(b.bets.map(x => [!!x.hidden, x.count, x.odds, x.legs[0]?.sel, x.legs[0]?.odds]), [[true, 2, 899, undefined, undefined], [false, null, 660, 'Pittsburgh Steelers to make AFC Divisional Round', 440]]);
 console.log('ok');

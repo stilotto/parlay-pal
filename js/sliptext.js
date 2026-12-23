@@ -75,7 +75,7 @@ const stripDate = t => t.replace(/[•·|»_~]+/g, ' ').replace(/\s[+*.,-]\s/g, 
   .replace(/\b\d{1,2}:\d\d.*$/, '').replace(/[\s,.]+$/, '').trim();
 const cents = s => +s.replace(/,/g, '');
 const cap = s => s.toLowerCase().replace(/(^|[\s(-])([a-z])/g, (_, a, b) => a + b.toUpperCase()).replace(/\b(Afc|Nfc|Nfl|Nba|Nhl|Mlb|Mvp|Td|Sgp)\b/g, x => x.toUpperCase());
-const cleanSel = s => s.replace(ODDS, ' ').replace(/^[^A-Za-z0-9+\-−]+/, '').replace(/^[a-z©®@&]{1,2}\)?\s+(?=[A-Z])/, '').replace(/[^\w)%'.+]+$/, '').replace(/\s+/g, ' ').trim();
+const cleanSel = s => s.replace(ODDS, ' ').replace(/^[^A-Za-z0-9+\-−]+/, '').replace(/^\w{1,2}\) +/, '').replace(/^\w{1,2} (?=(ALT|SPREAD|MONEY ?LINE|ANY ?TIME|TOTAL|PLAYER|TO [A-Z]{3})\b)/, '').replace(/^[a-z©®@&]{1,2}\)?\s+(?=[A-Z])/, '').replace(/[^\w)%'.+]+$/, '').replace(/\s+/g, ' ').trim();
 
 function money(lines) {
   let wager = null, payout = null;
@@ -259,8 +259,36 @@ function parse365(text, now) {
 
 /* ---------- main ---------- */
 // texts: one string per reading of the image, best first. Extra readings only add odds candidates.
-export function parseSlip(texts, now = new Date()) {
-  const lines = texts[0].split('\n').map(l => l.replace(/[−–—]/g, '-').replace(/\s+/g, ' ').trim()).filter(Boolean);
+// FanDuel repeats the legs as one run-on line in capitals above the real list.
+function dropSummary(lines) {
+  const out = [], loud = l => /[A-Z]{3}/.test(l) && !/[a-z]{2}/.test(l);
+  for (let i = 0; i < lines.length; i++) {
+    if (loud(lines[i]) && /, /.test(lines[i]) && (PROP.test(lines[i]) || /SPREAD|MONEY ?LINE|TOTAL|OVER|UNDER/.test(lines[i])) && lines.slice(i + 1, i + 9).some(l => / @ | vs?\.? /i.test(l))) {
+      while (loud(lines[i + 1] || '')) i++;
+    } else out.push(lines[i]);
+  }
+  return out;
+}
+// Several placed bets on one screen: each ends at its bet ID, or at DETAILS when that is closed.
+function splitBets(text) {
+  const lines = text.split('\n'), at = lines.map((l, i) => (/\bwager\b|\bstake:/i.test(l) ? i : -1)).filter(i => i >= 0), cuts = [0];
+  for (let k = 0; k + 1 < at.length; k++) {
+    let cut = -1;
+    for (const re of [/bet (slip )?id/i, /\bdetails\b/i]) { for (let i = at[k]; i < at[k + 1] && cut < 0; i++) if (re.test(lines[i])) cut = i + 1; if (cut > 0) break; }
+    if (cut < 0) return [];
+    cuts.push(cut);
+  }
+  return cuts.map((c, i) => lines.slice(c, cuts[i + 1]).join('\n'));
+}
+export function parseSlip(texts, now = new Date(), { split = true } = {}) {
+  if (split && !B365(texts[0])) {
+    const parts = splitBets(texts[0]), other = splitBets(texts[1] || '');
+    if (parts.length > 1) {
+      const bets = parts.map((p, i) => parseSlip(other.length === parts.length ? [p, other[i]] : [p], now, { split: false })).filter(b => b.legs.length || b.hidden);
+      if (bets.length) return { ...bets[0], nBets: bets.length, bets };
+    }
+  }
+  const lines = dropSummary(texts[0].split('\n').map(l => l.replace(/[−–—]/g, '-').replace(/\s+/g, ' ').trim()).filter(Boolean));
   const all = texts.join('\n').replace(/[−–—]/g, '-');
   const out = { legs: [], future: false, warn: [] };
   if (B365(texts[0])) {
@@ -334,14 +362,17 @@ export function parseSlip(texts, now = new Date()) {
   const headings = games.length && out.legs.length && games[0].i < out.legs[0].i;
   if (!mgm) for (const l of out.legs) l.game = (headings ? games.filter(g => g.i < l.i).pop() : games.find(g => g.i > l.i)) || (games.length === 1 ? games[0] : null);
 
+  // A closed FanDuel parlay shows only icons and initials, not enough to follow safely.
+  if (!out.legs.length && out.count > 1 && /\bdetails\b/i.test(all) && /\bleg\b.*parlay/i.test(all)) out.hidden = true;
+
   // Season-long bets have no game to follow. Anything else with money on it still becomes a
   // bet she can name and settle herself, so a clear screenshot never comes back empty.
-  if (!out.legs.length) {
+  if (!out.legs.length && !out.hidden) {
     const isWhat = l => FUTURE.test(l) && !/futures?\b/i.test(l), od = new RegExp(ODDS.source);
     const named = l => od.test(l) && !/\$|parlay|boost|\blegs?\b/i.test(l) && /[a-z]{3}/i.test(cleanSel(l));
     const tidy = x => x.replace(/\s*[|•·]\s*$/, '').trim();
     const k = lines.findIndex(isWhat), above = k > 0 ? lines.slice(Math.max(0, k - 8), k).filter(named).pop() : null;
-    let what = k >= 0 ? cleanSel(lines[k]).replace(/\.+$/, '') : '', who = '';
+    let what = k >= 0 ? cleanSel(lines[k]).replace(/( 20\d{0,2})?\.+$/, '') : '', who = '';
     if (above) who = tidy(cleanSel(above)); else if (k > 0 && !bad(k - 1)) who = tidy(cleanSel(lines[k - 1]));
     if (k < 0 && (wager != null || payout != null)) {
       const n = lines.findIndex(named), nx = n >= 0 && !bad(n + 1) ? cleanSel(lines[n + 1]) : '';
@@ -350,7 +381,7 @@ export function parseSlip(texts, now = new Date()) {
     // An icon can read as a stray letter ("J Pittsburgh"); trust the second reading without it.
     const alt = who.match(/^[A-Za-z] (.{4,})$/)?.[1];
     if (alt && texts.slice(1).some(t => t.split('\n').some(l => l.trim().startsWith(alt)))) who = alt;
-    if (what && what === what.toUpperCase()) what = cap(what).replace(/ (To|Make|Win|The|Of) /g, x => x.toLowerCase()).replace(/^(To|Win|Make) /, x => x.toLowerCase());
+    if (what && what === what.toUpperCase()) what = cap(what).replace(/\b(To|Make|Win|The|Of)\b/g, x => x.toLowerCase());
     const when = lines.filter(l => !/placed|bet id/i.test(l)).map(l => findDate(l, now)).filter(Boolean).pop() || null;
     const title = [who, what].filter(Boolean).join(/^to /.test(what) ? ' ' : ': ');
     if (k >= 0 ? title : wager != null || payout != null) {

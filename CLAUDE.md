@@ -63,4 +63,6 @@ build step, no npm dependencies. Google Fonts is the only other external request
   (`why` flags it for checking); custom legs can be renamed on the review screen.
 - bet365 (`parse365`) returns every bet on the screen in `bets`; the review flow asks
   "Which bet?". Bets already marked won or lost skip ESPN and go to Settled.
+- FanDuel: a closed parlay (no DETAILS) comes back `hidden`, and she is asked to open it.
+  `splitBets` cuts a My Bets screen into separate bets for the chooser.
 - Futures and anything that can't be matched become `custom` legs settled by hand.

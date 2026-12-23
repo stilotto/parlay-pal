@@ -190,13 +190,14 @@ function vProp() {
 function vScan() {
   const s = B.scan;
   if (s.picks) return `<div class="bh"><button class="x back" data-act="back" aria-label="Back">←</button><h2>Which bet?</h2><button class="x" data-act="close" aria-label="Close">✕</button></div>
-    <div class="picks">${s.picks.map((b, i) => `<button data-act="pickbet" data-i="${i}"><span><b>${b.legs.length > 1 ? b.legs.length + ' legs' : 'Single'}${b.odds != null ? ' ' + fmtOdds(b.odds) : ''}</b>${b.settled ? `<i>${{ won: 'Won', lost: 'Lost', void: 'Push' }[b.settled]}</i>` : ''}</span>
-      <small>${esc(b.legs.map(l => l.sel).join(', '))}</small>${b.legs[0].game ? `<small>${esc(`${b.legs[0].game.a} @ ${b.legs[0].game.b}`)}</small>` : ''}</button>`).join('')}</div>`;
-  return `<div class="bh"><button class="x back" data-act="back" aria-label="Back">←</button><h2>${s.err ? 'That didn\'t work' : 'Reading your bet'}</h2><button class="x" data-act="close" aria-label="Close">✕</button></div>
+    <div class="picks">${s.picks.map((b, i) => `<button data-act="pickbet" data-i="${i}"><span><b>${b.hidden ? b.count + ' legs' : b.legs.length > 1 ? b.legs.length + ' legs' : 'Single'}${b.odds != null ? ' ' + fmtOdds(b.odds) : ''}</b>${b.settled ? `<i>${{ won: 'Won', lost: 'Lost', void: 'Push' }[b.settled]}</i>` : ''}</span>
+      <small>${b.hidden ? 'Legs are hidden. Tap DETAILS in FanDuel first.' : esc(b.legs.map(l => l.sel).join(', '))}</small>${b.legs[0]?.game ? `<small>${esc(`${b.legs[0].game.a} @ ${b.legs[0].game.b}`)}</small>` : ''}</button>`).join('')}</div>`;
+  return `<div class="bh"><button class="x back" data-act="back" aria-label="Back">←</button><h2>${s.err === HIDDEN ? 'Almost there' : s.err ? 'That didn\'t work' : 'Reading your bet'}</h2><button class="x" data-act="close" aria-label="Close">✕</button></div>
     <div class="scan ${s.err ? 'off' : ''}">${s.urls.map(u => `<img src="${u}" alt="Your screenshot">`).join('')}<i></i></div>
     ${s.err ? `<p class="hint">${esc(s.err)}</p><label class="btn hot wide pick">Try another screenshot<input type="file" id="shots" accept="image/*" multiple></label><button class="link" data-act="back">Pick the game instead</button>`
       : `<p class="say" id="say" role="status">Opening the screenshot</p><p class="hint">It's read right here on your phone. The picture isn't sent anywhere.</p>`}`;
 }
+const HIDDEN = 'FanDuel is hiding the legs of this parlay. Tap DETAILS on the bet so the legs and teams show, then take the screenshot again.';
 async function scan(files) {
   files = files.filter(f => f.type.startsWith('image/')).slice(0, 6);
   if (!files.length) return;
@@ -212,7 +213,7 @@ async function scan(files) {
     if (!here()) return;
     if (bet.bets?.length > 1) { job.picks = bet.bets; return render(); }
     if (bet.nBets > 1 && !bet.bets) return fail(`I see ${bet.nBets} bets in that screenshot. Crop it to one bet and try again.`);
-    if (!bet.legs.length) return fail('I couldn\'t find a bet in that picture. Make sure the pick, the odds and the wager are all showing.');
+    if (!bet.legs.length && !bet.hidden) return fail('I couldn\'t find a bet in that picture. Make sure the pick, the odds and the wager are all showing.');
     await finish(job, bet, say, here);
   } catch (e) {
     console.warn(e);
@@ -220,6 +221,7 @@ async function scan(files) {
   }
 }
 async function finish(job, bet, say, here) {
+  if (bet.hidden) { if (here()) { job.err = HIDDEN; render(); } return; }
   const legs = await matchBet(bet, say);
   if (!here()) return;
   if (bet.ref && S.slips.some(x => x.ref === bet.ref)) job.warn.push('This bet is already on your board.');

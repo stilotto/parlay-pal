@@ -41,18 +41,23 @@ export async function readShots(files, say) {
   const w = await getWorker();
   onLoad = null;
   const main = [], extra = [];
-  let nBets = 0;
+  const each = [];
+  let nBets = 0, many = false;
   for (const [i, f] of files.entries()) {
     say(files.length > 1 ? `Reading screenshot ${i + 1} of ${files.length}` : 'Reading the bet');
     const c = await prep(f);
     await w.setParameters({ tessedit_pageseg_mode: '3' });
     const a = (await w.recognize(c)).data.text;
     await w.setParameters({ tessedit_pageseg_mode: '11' }); // finds small or crossed-out numbers the first pass misses
-    main.push(a); extra.push((await w.recognize(c)).data.text);
-    nBets = Math.max(nBets, parseSlip([a]).nBets);
+    const e = (await w.recognize(c)).data.text, one = parseSlip([a, e]);
+    main.push(a); extra.push(e);
+    if (one.bets?.length > 1) many = true;
+    each.push(...(one.bets || [one]));
+    nBets = Math.max(nBets, one.nBets);
   }
   const texts = [main.join('\n'), extra.join('\n')];
-  return { ...parseSlip(texts), nBets, texts };
+  if (many) { const bets = each.filter(b => b.legs.length || b.hidden); return { ...bets[0], nBets: bets.length, bets, texts }; }
+  return { ...parseSlip(texts, new Date(), { split: false }), nBets, texts }; // several screenshots of one bet
 }
 
 export function snapEv(g) {
