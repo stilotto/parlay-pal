@@ -161,6 +161,80 @@ function settle(slip, r) {
   save();
 }
 
+/* ---------- list view ---------- */
+// One line per bet. S.prefs.list remembers the choice; tapping a line only peeks at the tickets.
+const listEl = $('#list'), viewBtn = $('#viewBtn');
+let peek = false, listY = 0, shown = 0;
+const listOn = () => !!S.prefs.list && !peek && shown > 1;
+function rowText(s, r) {
+  const res = s.result;
+  if (res) return `${money(s.stake)} on ${new Date(res.at).toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
+  const st = r.legs.map(x => x.status), hit = st.filter(x => x === 'won').length;
+  const left = s.legs.map((l, i) => i).filter(i => !['won', 'lost', 'void'].includes(st[i]));
+  const games = new Map(s.legs.map(l => [evKey(l), getEv(l)]).filter(([, e]) => e?.state === 'in'));
+  const g = [...games.values()][0];
+  const score = games.size > 1 ? `${games.size} games on` : g ? `${g.away.abbr} ${g.away.score}–${g.home.score} ${g.home.abbr}` : '';
+  if (left.length === 1 && (g || hit)) {
+    const l = s.legs[left[0]], need = needText(l, r.legs[left[0]], getEv(l), null);
+    return s.legs.length > 1 ? `Last leg: ${legLabel(l)}. ${need}` : `${need}${score ? ' · ' + score : ''}`;
+  }
+  if (g || hit) return [`${hit} hit, ${left.length} to go`, score].filter(Boolean).join(' · ');
+  const t = firstStart(s), l = s.legs[0];
+  return s.legs.every(x => x.kind === 'custom') ? needText(l, r.legs[0], null, null) : isFinite(t) ? kickoff(t) : '';
+}
+function paintList(list, prev) {
+  shown = list.length;
+  const on = listOn();
+  listEl.hidden = !on;
+  board.classList.toggle('off', on);
+  viewBtn.hidden = shown < 2;
+  const want = on ? 'tickets' : 'list';
+  if (viewBtn.dataset.to !== want) {
+    viewBtn.dataset.to = want;
+    viewBtn.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${on ? '<rect x="4" y="3" width="16" height="8" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/>' : '<path d="M4 6h16M4 12h16M4 18h16"/>'}</svg>${on ? 'Tickets' : 'List'}`;
+  }
+  const ids = new Set(list.map(s => s.id));
+  [...listEl.children].forEach(el => { if (!ids.has(el.dataset.id)) el.remove(); });
+  list.forEach((s, i) => {
+    let el = [...listEl.children].find(c => c.dataset.id === s.id);
+    if (!el) {
+      el = document.createElement('button');
+      el.className = 'row'; el.dataset.id = s.id;
+      el.innerHTML = '<b class="r-p"></b><span class="r-m"><b></b><span class="r-pips" aria-hidden="true"></span><small></small></span><span class="r-pay"><b></b><small></small></span>';
+    }
+    if (listEl.children[i] !== el) listEl.insertBefore(el, listEl.children[i] || null);
+    const res = s.result, r = res ? null : results.get(s.id), p = res ? (res.status === 'lost' ? 0 : 1) : r.p, n = s.legs.length;
+    el.dataset.state = res ? res.status : r.status;
+    el.dataset.heat = heat(p);
+    el.querySelector('.r-p').textContent = res ? { won: 'Won', lost: 'Bust', void: 'Push', cashed: 'Cashed out' }[res.status] : pct(p);
+    el.querySelector('.r-m b').textContent = `${n > 1 ? n + ' legs: ' : ''}${s.legs.map(l => (n > 1 && l.player ? l.player.name.split(' ').slice(1).join(' ') || l.player.name : n > 1 ? legLabel(l).replace(/ to win$/, '') : legLabel(l))).join(', ')}`;
+    el.querySelector('.r-m small').textContent = rowText(s, r);
+    el.querySelector('.r-pips').innerHTML = n > 1 ? s.legs.map((l, k) => { const x = res ? l.final?.status : r.legs[k].status; return `<i class="${x === 'won' ? 'w' : x === 'lost' ? 'l' : ''}"></i>`; }).join('') : '';
+    el.querySelector('.r-pay b').textContent = res ? money(res.payout - s.stake, true) : money(r.payout);
+    const was = prev.get(s.id), d = was && r && seen.has(s.id) ? Math.round(p * 100) - Math.round(was.p * 100) : 0, tip = el.querySelector('.r-pay small');
+    if (d) tip.textContent = `${d > 0 ? '▲' : '▼'} ${Math.abs(d)}`; else if (res || !tip.textContent) tip.textContent = res ? '' : `${money(s.stake)} bet`;
+    tip.className = d ? (d > 0 ? 'g' : 'b') : tip.className;
+    if (d && !reduced) { el.classList.remove('up', 'down'); void el.offsetWidth; el.classList.add(d > 0 ? 'up' : 'down'); }
+  });
+}
+viewBtn.addEventListener('click', () => {
+  if (listOn()) { S.prefs.list = false; peek = false; save(); paint(); scrollTo(0, Math.min(scrollY, board.offsetTop)); }
+  else { const back = peek; S.prefs.list = true; peek = false; save(); paint(); scrollTo(0, back ? listY : Math.min(scrollY, listEl.offsetTop - 80)); }
+});
+listEl.addEventListener('click', e => {
+  const row = e.target.closest('.row');
+  if (!row) return;
+  listY = scrollY; peek = true;
+  paint();
+  spotlight(row.dataset.id);
+});
+function spotlight(id) {
+  const el = (listOn() ? listEl : board).querySelector(`[data-id="${id}"]`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'instant', block: 'start' });
+  el.classList.remove('spot'); void el.offsetWidth; el.classList.add('spot');
+}
+
 /* ---------- paint ---------- */
 const board = $('#board');
 function bucket(s, r) {
@@ -205,9 +279,9 @@ function paint() {
 
   const want = new Set(list.map(s => s.id));
   [...board.children].forEach(el => { if (el.dataset.id && !want.has(el.dataset.id)) el.remove(); });
-  board.querySelector('.season')?.remove();
-  if (tab === 'settled' && list.length) board.prepend(season(list));
-  let after = board.querySelector('.season');
+  $('.season')?.remove();
+  if (tab === 'settled' && list.length) listEl.before(season(list));
+  let after = null;
   for (const s of list) {
     let el = board.querySelector(`.slip[data-id="${s.id}"]`);
     const fresh = !el;
@@ -216,6 +290,7 @@ function paint() {
     after = el;
     update(el, s, s.result ? null : results.get(s.id), prev.get(s.id), fresh);
   }
+  paintList(list, prev);
   $('#empty').hidden = list.length > 0;
   $('#empty').innerHTML = PLANE + (tab === 'live' ? '<b>Nothing in the air</b>Live bets land here once a game kicks off.'
     : tab === 'upcoming' ? '<b>No bets waiting</b>Tap New bet to line one up.' : '<b>No results yet</b>Finished bets show up here.');
@@ -461,8 +536,7 @@ $('#newBet').addEventListener('click', () => openBuilder(slip => {
   tab = slip.legs.some(l => (l.kind === 'custom' && !l.future) || new Date(l.date) < Date.now()) ? 'live' : 'upcoming';
   toast('Locked in. Good luck!');
   paint(); refresh();
-  const el = board.querySelector(`.slip[data-id="${slip.id}"]`);
-  el?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
+  spotlight(slip.id);
 }));
 document.querySelector('.tabs').addEventListener('click', e => {
   const b = e.target.closest('button[data-tab]');
@@ -470,6 +544,7 @@ document.querySelector('.tabs').addEventListener('click', e => {
   autoTab = false;
   tab = b.dataset.tab;
   justDone.clear();
+  peek = false;
   board.innerHTML = '';
   paint();
 });

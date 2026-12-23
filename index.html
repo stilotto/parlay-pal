@@ -58,12 +58,14 @@ try { if (/[?&]xmas\b/.test(location.search) || (!/[?&]mock\b/.test(location.sea
     <button data-tab="settled">Settled <i></i></button>
   </nav>
 
+  <div id="list" hidden></div>
   <main id="board"></main>
   <p class="empty" id="empty" hidden></p>
 
   <footer class="foot"><button data-xmas>🎄 Watch the Christmas greeting</button><a href="https://stilotto.github.io/">More games from Stilotto</a></footer>
 </div>
 
+<button id="viewBtn" hidden></button>
 <button class="fab" id="newBet"><span>+</span> New bet</button>
 <div class="sheet" id="sheet" hidden><div class="sheet-scrim"></div><div class="sheet-panel" role="dialog" aria-modal="true" aria-label="Bet builder"></div></div>
 <div id="toast" role="status" aria-live="polite"></div>

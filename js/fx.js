@@ -47,6 +47,7 @@ function loop() {
 }
 export function burstAt(el, n = 26) {
   const r = el.getBoundingClientRect();
+  if (!r.width) return; // hidden behind the list view
   confetti(r.right - 30, r.top + r.height / 2, n, 0.45);
 }
 

@@ -34,6 +34,8 @@ build step, no npm dependencies. Google Fonts is the only other external request
 
 ## Notes
 
+- List view (2+ bets on a tab): `paintList` in `app.js` draws one line per bet and hides
+  the tickets, which keep updating. Tapping a line peeks at that ticket.
 - Bets are stored only in the browser (`localStorage`, key `parlaypal.v1`).
 - Hit chance: the leg's odds minus ~4.5% vig give the pre-game probability
   (or a share of the parlay odds if leg odds are blank). Live: ESPN win
