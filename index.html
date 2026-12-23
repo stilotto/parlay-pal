@@ -19,6 +19,10 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<script>
+// Cover the board before first paint when the Christmas greeting is about to play.
+try { if (/[?&]xmas\b/.test(location.search) || (!/[?&]mock\b/.test(location.search) && !localStorage.getItem('parlaypal.xmas26'))) document.write('<div id="xmas"></div>'); } catch (e) {}
+</script>
 <div class="app">
   <section class="hero" aria-label="Open bets">
     <svg class="scene" viewBox="0 0 560 300" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
@@ -57,7 +61,7 @@
   <main id="board"></main>
   <p class="empty" id="empty" hidden></p>
 
-  <footer class="foot"><a href="https://stilotto.github.io/">More games from Stilotto</a></footer>
+  <footer class="foot"><button data-xmas>🎄 Watch the Christmas greeting</button><a href="https://stilotto.github.io/">More games from Stilotto</a></footer>
 </div>
 
 <button class="fab" id="newBet"><span>+</span> New bet</button>

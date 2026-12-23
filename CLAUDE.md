@@ -26,6 +26,9 @@ build step, no npm dependencies. Google Fonts is the only other external request
   `vendor/tesseract/`, loaded on first use), then matches teams and players to ESPN.
 - `js/sliptext.js`: pure parser from OCR text to a bet (FanDuel, DraftKings, BetMGM; bet
   slips and placed bets). Run `node tests/sliptext.mjs` after changing it.
+- `js/xmas.js`: the Christmas greeting (canvas show, synthesized bells). Plays once per
+  device (`localStorage` `parlaypal.xmas26`), replays from the footer and Settings, and
+  `?xmas` always plays it. An inline script in `index.html` covers the board first.
 - `js/mock.js`: demo mode. `?mock` seeds three bets and plays a scripted 2.5
   minute night (`PLAYS`), with pause / next play / replay in the demo bar.
 

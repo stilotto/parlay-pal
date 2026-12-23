@@ -544,6 +544,7 @@ $('#menuBtn').addEventListener('click', () => {
       <div class="menu">
         <button class="mi" data-a="exp">⬇ Back up my bets</button>
         <label class="mi">⬆ Restore a backup<input type="file" id="imp" accept="application/json,.json" hidden></label>
+        <button class="mi" data-xmas>🎄 Watch the Christmas greeting</button>
         <a class="mi" href="${MOCK ? './' : '?mock'}">${MOCK ? '← Leave demo mode' : '▶ Watch the demo night'}</a>
       </div>
       <p class="hint">Bets are saved in this browser only. On iPhone, tap Share → <b>Add to Home Screen</b> so Safari keeps them, and make a backup now and then.</p>
@@ -595,6 +596,12 @@ if (sim) {
     if (d) refresh();
   };
 }
+
+/* ---------- Christmas greeting ---------- */
+// index.html adds #xmas when it hasn't been seen on this device (or with ?xmas).
+const greet = () => import('./xmas.js').then(m => m.playGreeting()).catch(() => { document.getElementById('xmas')?.remove(); toast('Couldn\'t load the greeting'); });
+document.addEventListener('click', e => { if (e.target.closest('[data-xmas]')) { if (!$('#sheet').hidden) closeSheet(); greet(); } });
+if (document.getElementById('xmas')) greet();
 
 hello();
 paint();
