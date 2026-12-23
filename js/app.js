@@ -112,6 +112,23 @@ function needText(l, lr, e, res) {
   return c > 0 ? `Covering by ${c}` : c < 0 ? `${-c} short of covering` : 'Right on the number';
 }
 
+// "3:32 - 2nd" → "3:32 left in the 2nd half"
+function clockWords(e, lg) {
+  const m = /^(\d*:?\d+(?:\.\d+)?) - (\d)(st|nd|rd|th|Q)?|^(\d*:?\d+(?:\.\d+)?) - Q(\d)/.exec(e?.detail || '');
+  if (!m) return e?.detail || '';
+  const L = LEAGUES[lg], n = +(m[2] || m[5]), part = L.periods === 2 ? 'half' : L.periods === 3 ? 'period' : 'quarter';
+  return n > L.periods ? e.detail : `${m[1] || m[4]} left in the ${n}${['', 'st', 'nd', 'rd', 'th'][n]} ${part}`;
+}
+// Why the chance drifted, when no single play explains it.
+function driftText(s, b, up, moved) {
+  const live = s.legs.map((l, i) => ({ l, e: getEv(l), lr: b.legs[i] })).filter(x => x.e?.state === 'in');
+  const x = live.sort((m, n) => Math.abs(n.lr.p - 0.5) - Math.abs(m.lr.p - 0.5))[0];
+  if (!x || !moved) return up ? 'The clock is on your side' : 'Time is working against you';
+  const { e, l, lr } = x, d = l.kind === 'prop' ? statDef(l.lg, l.stat) : null, m = e.home.score - e.away.score;
+  if (d && lr.cur != null && !d.yes) return `${l.player.name} has ${lr.cur} ${d.unit || ''}`.trim();
+  return `${m ? `${(m > 0 ? e.home : e.away).name} up ${Math.abs(m)}` : 'Tied up'}, ${e.away.abbr} ${e.away.score}–${e.home.score} ${e.home.abbr}`;
+}
+
 // Compare two looks at a slip and log what happened, with the chance before and after.
 function logPlays(s, a, b) {
   const out = [];
@@ -120,11 +137,11 @@ function logPlays(s, a, b) {
     const x = a.legs[i], y = b.legs[i], e = getEv(l), d = l.kind === 'prop' ? statDef(l.lg, l.stat) : null;
     const who = l.player?.name;
     if (x.status !== y.status && y.status === 'won') {
-      clock = e?.detail || clock;
+      clock = clockWords(e, l.lg) || clock;
       out.push([4, d ? (d.yes ? `${who} ${{ td: 'scores a touchdown', goal: 'scores', hr: 'homers' }[d.id] || 'did it'}!` : l.side === 'under' ? `${who} stays under ${l.line} ${d.unit}!` : `${who} clears ${l.line} ${d.unit}!`) : `${legLabel(l)}: done!`]);
-    } else if (x.status !== y.status && y.status === 'lost') { clock = e?.detail || clock; out.push([5, `${legLabel(l)} is out`]); }
+    } else if (x.status !== y.status && y.status === 'lost') { clock = clockWords(e, l.lg) || clock; out.push([5, `${legLabel(l)} is out`]); }
     else if (d && x.cur != null && y.cur > x.cur && LEAGUES[l.lg].sport !== 'basketball') {
-      clock = e?.detail || clock;
+      clock = clockWords(e, l.lg) || clock;
       out.push([2, `${who} adds ${y.cur - x.cur} ${d.unit || ''}, now ${y.cur}`]);
     }
   });
@@ -135,18 +152,20 @@ function logPlays(s, a, b) {
     scoreWas.set(k, [e.away.score, e.home.score]);
     if (LEAGUES[l.lg].sport === 'basketball') continue;
     const t = e.home.score > hs ? e.home : e.away.score > as ? e.away : null;
-    if (t) { clock = clock || e.detail; out.push([3, `${out.some(o => o[0] === 4) ? '' : t.name + ' score, '}${e.away.abbr} ${e.away.score}–${e.home.score} ${e.home.abbr}`]); }
+    if (t) { clock = clock || clockWords(e, l.lg); out.push([3, `${out.some(o => o[0] === 4) ? '' : t.name + ' score, '}${e.away.abbr} ${e.away.score}–${e.home.score} ${e.home.abbr}`]); }
   }
   const feed = s.feed ||= [], last = feed[0]?.to ?? evalSlip(s, () => null).p;
+  const sc = s.legs.map(l => getEv(l)).map(e => (e?.home ? `${e.away.score}-${e.home.score}` : '')).join();
   let from = a.p, text = out.sort((m, n) => n[0] - m[0]).slice(0, 2).map(o => o[1]).join(' ');
   if (out.length > 1 && !/[!]$/.test(out[0][1])) text = `${out[0][1]}. ${out[1][1]}`;
   if (!text) {
     if (b.status !== 'open' || Math.abs(b.p - last) < 0.06) return;
     from = last;
-    text = b.p > last ? 'The clock is on your side' : 'Time is working against you';
-    clock = s.legs.map(l => getEv(l)).find(e => e?.state === 'in')?.detail || '';
+    text = driftText(s, b, b.p > last, feed[0]?.sc !== sc);
+    const l = s.legs.find(x => getEv(x)?.state === 'in');
+    clock = l ? clockWords(getEv(l), l.lg) : '';
   }
-  feed.unshift({ id: Date.now() + Math.random(), clock, text, from, to: b.p });
+  feed.unshift({ id: Date.now() + Math.random(), clock, text, from, to: b.p, sc });
   feed.length = Math.min(feed.length, 5);
   save();
 }
@@ -453,15 +472,15 @@ function paintFeed(el, s, r) {
   if (!feed.length) return;
   const f = feed[0];
   now.className = `now ${f.to >= f.from ? 'g' : 'b'}`;
-  now.innerHTML = `<div><small>${esc(f.clock || 'Just now')}</small><b>${esc(f.text)}</b></div>${chg(f)}`;
+  now.innerHTML = `<div><small>${f.clock ? `As of ${esc(f.clock)}` : 'Latest'}</small><b>${esc(f.text)}</b></div>${chg(f)}`;
   if (!first && !reduced) { void now.offsetWidth; now.classList.add('new'); }
-  log.innerHTML = '<b>Earlier</b>' + feed.slice(1, 4).map(x => `<div><span>${esc(x.text)}</span>${chg(x)}</div>`).join('');
+  log.innerHTML = '<b>Earlier</b>' + feed.slice(1, 4).map(x => `<div><span>${esc(x.text)}${x.clock ? `<small>${esc(x.clock)}</small>` : ''}</span>${chg(x)}</div>`).join('');
 }
 function gameEl(l, id) {
   const li = document.createElement('li');
   li.className = 'gm';
   li.dataset.id = id;
-  const t = x => `${logo(x.logo, x.abbr)}<span>${esc(x.abbr)}</span>`;
+  const t = x => `<span class="ta">${logo(x.logo, x.abbr)}<span>${esc(x.abbr)}</span></span>`;
   li.innerHTML = `<div class="gt aw">${t(l.ev.away)}<b></b></div><div class="gc"><span></span><div class="gp"><i></i></div></div><div class="gt hm"><b></b>${t(l.ev.home)}</div>`;
   return li;
 }

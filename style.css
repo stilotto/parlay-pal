@@ -178,7 +178,9 @@ h1 { margin: 0; font: 900 34px/.9 var(--disp); }
 .gt.hm { background: var(--b); justify-content: flex-end; }
 .gt b { font: 900 38px/1 var(--disp); }
 .gt.aw b { margin-left: auto; } .gt.hm b { margin-right: auto; }
-.gt .lg { width: 32px; height: 32px; padding: 3px; } .gt .lg.mono { display: none; }
+.ta { display: grid; justify-items: center; gap: 1px; flex: none; } .ta .lg + span { font-size: 12px; line-height: 1.1; } .ta .lg.mono + span { font-size: 15px; }
+.log small { display: block; font-size: 12px; opacity: .8; }
+.gt .lg { width: 32px; height: 32px; padding: 3px; } .gt .lg.mono { display: none; } .ta .lg:not(.mono) { width: 30px; height: 30px; }
 .gt b.scored { animation: tick 1.5s; }
 @keyframes tick { 0% { transform: scale(2); color: var(--yellow); } 60% { color: var(--yellow); } }
 .gc { display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 0 10px; min-width: 92px; text-align: center; font-size: 14px; font-weight: 800; }
