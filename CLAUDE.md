@@ -68,4 +68,6 @@ build step, no npm dependencies. Google Fonts is the only other external request
 - DraftKings (`parseDk`): `tidyDk` rewrites its slip, receipt and My Activity layouts into
   plain lines, both OCR readings are parsed and the fuller one wins (dashed underlines hide
   games in one of them). Settled box scores aren't read yet.
+- A closed FanDuel slip shows no teams: `nextGame` in `scan.js` looks through ESPN rosters for
+  the player's next game and asks her to check it. "Boost 2 available" means not applied.
 - Futures and anything that can't be matched become `custom` legs settled by hand.

@@ -75,7 +75,7 @@ const stripDate = t => t.replace(/[•·|»_~]+/g, ' ').replace(/\s[+*.,-]\s/g, 
   .replace(/\b\d{1,2}:\d\d.*$/, '').replace(/[\s,.]+$/, '').trim();
 const cents = s => +s.replace(/,/g, '');
 const cap = s => s.toLowerCase().replace(/(^|[\s(-])([a-z])/g, (_, a, b) => a + b.toUpperCase()).replace(/\b(Afc|Nfc|Nfl|Nba|Nhl|Mlb|Mvp|Td|Sgp)\b/g, x => x.toUpperCase());
-const cleanSel = s => s.replace(ODDS, ' ').replace(/^[^A-Za-z0-9+\-−]+/, '').replace(/^\w{1,2}\) +/, '').replace(/^\w{1,2} (?=(ALT|SPREAD|MONEY ?LINE|ANY ?TIME|TOTAL|PLAYER|TO [A-Z]{3})\b)/, '').replace(/^[a-z©®@&]{1,2}\)?\s+(?=[A-Z])/, '').replace(/[^\w)%'.+]+$/, '').replace(/\s+/g, ' ').trim();
+const cleanSel = s => s.replace(ODDS, ' ').replace(/ cash ?out\b.*$/i, '').replace(/^[^A-Za-z0-9+\-−]+/, '').replace(/^\w{1,2}\) +/, '').replace(/^\d{1,2} (?!pick|leg)(?=[A-Z][a-z]+ [A-Z][a-z])/i, '').replace(/^\w{1,2} (?=(ALT|SPREAD|MONEY ?LINE|ANY ?TIME|TOTAL|PLAYER|TO [A-Z]{3})\b)/, '').replace(/^[a-z©®@&]{1,2}\)?\s+(?=[A-Z])/, '').replace(/[^\w)%'.+]+$/, '').replace(/\s+/g, ' ').trim();
 
 function money(lines) {
   let wager = null, payout = null;
@@ -360,6 +360,12 @@ export function parseSlip(texts, now = new Date(), { split = true, dk = true } =
     }
   }
   if (dk && texts.some(t => DK.test(t)) && !B365(texts[0])) return parseDk(texts, now);
+  // FanDuel's slip can sit over a board of other players' odds: read only from "Betslip" down.
+  // A boost that is "2 available" is an offer, not part of the bet.
+  texts = texts.map(t => {
+    const ls = t.split('\n'), k = ls.findIndex(l => /\bbets[il1]{1,3}p?\b/i.test(l));
+    return (k > 0 && ls.slice(0, k).some(l => /\b(first|anytime|player|close)\b/i.test(l)) ? ls.slice(k) : ls).filter(l => !/boost.*\bavailable\b/i.test(l)).join('\n');
+  });
   const lines = dropSummary(texts[0].split('\n').map(l => l.replace(/[−–—]/g, '-').replace(/\s+/g, ' ').trim()).filter(Boolean));
   const all = texts.join('\n').replace(/[−–—]/g, '-');
   const out = { legs: [], future: false, warn: [] };

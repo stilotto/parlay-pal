@@ -1,7 +1,7 @@
 // Screenshot → bet. Text recognition runs on the phone (vendored Tesseract), so the
 // picture is never uploaded. Then teams and players are matched to ESPN's games.
 import { LEAGUES, scoreboard, roster, ymd } from './espn.js';
-import { parseSlip, statFor, teamScore, findPlayer } from './sliptext.js';
+import { parseSlip, statFor, teamScore, findPlayer, norm } from './sliptext.js';
 import { uid } from './store.js';
 
 const DIR = new URL('../vendor/tesseract/', import.meta.url).href;
@@ -91,6 +91,26 @@ export async function matchBet(bet, say) {
     }
     return null;
   }
+  // A closed slip shows a player but no teams: look through the rosters of the next few days.
+  async function nextGame(l) {
+    const t = `${l.sel} ${l.market}`, lg = /\bgoals?\b|saves/i.test(t) ? 'nhl' : /touchdown|\btd\b|passing|rushing|receiv|reception/i.test(t) ? 'nfl' : null, name = norm(l.sel);
+    if (!lg || !name.includes(' ')) return null;
+    say('Finding the player');
+    for (let n = 0; n < 7; n++) {
+      const gs = (await day(plus(new Date(), n))).filter(g => g.lg === lg && g.state !== 'post');
+      const hits = await Promise.all(gs.map(async g => {
+        const both = await Promise.all([g.away, g.home].map(x => {
+          const rk = lg + x.id;
+          if (!rosters.has(rk)) rosters.set(rk, roster(lg, x.id).catch(() => []));
+          return rosters.get(rk);
+        }));
+        return both.flat().some(p => norm(p.name).includes(' ') && ` ${name} `.includes(` ${norm(p.name)} `)) ? g : null;
+      }));
+      const g = hits.find(Boolean);
+      if (g) return g;
+    }
+    return null;
+  }
   const byHand = (l, why) => ({ id: uid(), kind: 'custom', lg: null, odds: l.odds, future: !!l.future, check: why,
     text: [l.sel, l.kind === 'custom' ? '' : l.market.toLowerCase()].filter(Boolean).join(', '), date: (l.date || l.game?.date || new Date()).toISOString() });
 
@@ -98,8 +118,12 @@ export async function matchBet(bet, say) {
   for (const l of bet.legs) {
     if (l.kind === 'custom') { out.push(byHand(l, l.why || '')); continue; }
     say('Finding the ' + (bet.legs.length > 1 ? 'games' : 'game'));
-    const a = l.game?.a || l.team, b = l.game?.b;
-    if (!a) { out.push(byHand(l, 'No game shown for this one')); continue; }
+    let a = l.game?.a || l.team, b = l.game?.b;
+    if (!a && l.kind === 'prop') {
+      const hit = await nextGame(l);
+      if (hit) { a = hit.away.full; b = hit.home.full; found.set(`${a}|${b}`, hit); bet.warn.push(`The teams weren't showing, so I used ${l.sel}'s next game. Check it's the right one.`); }
+    }
+    if (!a) { out.push(byHand(l, 'No teams showing. Open the full slip and take the screenshot again to follow it live')); continue; }
     const k = `${a}|${b}`;
     if (!found.has(k)) found.set(k, await findGame(a, b, l.game?.date, bet.legs.filter(x => (x.game?.a || x.team) === a)));
     const g = found.get(k);

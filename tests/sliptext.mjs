@@ -74,4 +74,11 @@ b = parseSlip([act, act2], now);
 assert.deepEqual([b.stake, b.odds, b.count, b.nBets, b.warn, dkLegs(b)], [0.25, 551, 2, 1, [], open]);
 assert.deepEqual(dkLegs(parseSlip([act], now)), open); // the Colts price worked out from the other two
 assert.ok(teamScore('WAS', { full: 'Washington Commanders', name: 'Commanders', abbr: 'WSH' }) && !teamScore('WAS', { full: 'Dallas Cowboys', name: 'Cowboys', abbr: 'DAL' }));
+// Real OCR output from FanDuel: a hockey goal scorer, slip open and then closed over the odds board. The boost isn't used.
+b = parseSlip(['1Th36m @&\nBetsli\n(1] P Close\nBALANCE: $10.00\n© £1 Jake Guentzel +155\n=D ANYTIME GOAL SCORER CASH OUT\nTampa Bay Lightning @ Florida Panthers SAT 6:10PM ET\n@ 25% Profit Boost 2 available ®\n7 VALID ON ANY SPORT/EVEN... 12/29/26\nWAGER TO WIN\nlll Remove all selections\nALWAYS ACCEPT ODDS MOVEMENTS (7) A'], now);
+assert.deepEqual([b.odds, b.boosted, b.stake, dkLegs(b)], [155, undefined, null, ['prop|Jake Guentzel|155|Tampa Bay Lightning|Florida Panthers|26']]);
+assert.equal(statFor('hockey', b.legs[0]).stat, 'goal');
+b = parseSlip(['1h 36m\nPlayer Goals Close\nFIRST ANYTIME\n[PN Sam Reinhart +1000 +1100\n[550 Jake Guentzel +1000 +155 +1000\n=D\n[357 Brandon Hagel +1100 +180 +1300\n© Betsiip $10 wins $1550\n£3 Jake Guentzel +155\n=D ANYTIME GOAL SCORER CASH OUT\n@ 25% Profit Boost 2 available ®\n7 VALID ON ANY SPORT/EVENT, -2... 12/29/26\nWAGER\n$\nALWAYS ACCEPT ODDS MOVEMENTS (7) 1]',
+  '1h 36m\nPlayer Goals\nClose\nFIRST\nANYTIME\n$10 wins $15.50\n4\n(1] Betslip\nJake Guentzel\n+155\n7) ANYTIME GOAL SCORER\nCASH OUT'], now);
+assert.deepEqual([b.odds, b.boosted, b.stake, dkLegs(b)], [155, undefined, null, ['prop|Jake Guentzel|155|||']]);
 console.log('ok');
