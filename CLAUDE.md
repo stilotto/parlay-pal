@@ -70,4 +70,6 @@ build step, no npm dependencies. Google Fonts is the only other external request
   games in one of them). Settled box scores aren't read yet.
 - A closed FanDuel slip shows no teams: `nextGame` in `scan.js` looks through ESPN rosters for
   the player's next game and asks her to check it. "Boost 2 available" means not applied.
+- FanDuel's slip (`parseFd`): every screenshot and both readings are parsed separately, then
+  legs are merged, so overlaps and any order are fine. First-touchdown bets are settled by hand.
 - Futures and anything that can't be matched become `custom` legs settled by hand.

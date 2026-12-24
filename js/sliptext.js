@@ -70,8 +70,8 @@ export function findDate(t, now = new Date()) {
   return m ? day((DOW.indexOf(m[1]) - now.getDay() + 7) % 7) : null;
 }
 const stripDate = t => t.replace(/[•·|»_~]+/g, ' ').replace(/\s[+*.,-]\s/g, ' ')
-  .replace(/\b(today|tonight|tomorrow)\b.*$/i, '').replace(/,?\s*\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?,? .*\d.*$/i, '')
-  .replace(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d.*$/i, '').replace(/\b\d{1,2}\/\d{1,2}\b.*$/, '')
+  .replace(/\b(today|tonight|tomorrow)\b.*$/i, '').replace(/,?\s*\b(sun|mon|tue|wed|thu|fri|sat)(?:day|s|sday|nesday|rs|r|rsday|urday)?\b\.?,? .*\d.*$/i, '')
+  .replace(/\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\b\.? \d.*$/i, '').replace(/\b\d{1,2}\/\d{1,2}\b.*$/, '')
   .replace(/\b\d{1,2}:\d\d.*$/, '').replace(/[\s,.]+$/, '').trim();
 const cents = s => +s.replace(/,/g, '');
 const cap = s => s.toLowerCase().replace(/(^|[\s(-])([a-z])/g, (_, a, b) => a + b.toUpperCase()).replace(/\b(Afc|Nfc|Nfl|Nba|Nhl|Mlb|Mvp|Td|Sgp)\b/g, x => x.toUpperCase());
@@ -92,6 +92,11 @@ function money(lines) {
     if (m) payout ??= cents(m[1]);
     m = l.match(/\bto win\b\s*:?\s*\$\s?([\d,]+(?:\.\d\d)?)/i);
     if (m && wager != null) payout ??= wager + cents(m[1]);
+    // FanDuel's slip: "WAGER   TO WIN" over "$10   $14,188.67", on two lines or four
+    if (/^wager( to win)?$/i.test(l.trim()) && /to win/i.test(l + (lines[i + 1] || ''))) {
+      const a = amt(lines.slice(i + 1, i + 5).join(' ')).slice(0, 2);
+      if (a.length === 2) { wager ??= a[0]; payout ??= a[0] + a[1]; }
+    }
     // "$10.00   $145.00" sitting above or below "TOTAL WAGER   PAYOUT"
     if (/\b(wager|stake)\b.*\b(payout|to pay|paid|returned)\b/i.test(l) && !l.includes('$')) {
       const a = [lines[i - 1], lines[i + 1]].map(x => amt(x || '')).find(x => x.length === 2);
@@ -320,12 +325,58 @@ function parseDk(texts, now) {
   const score = r => r.legs.reduce((n, l) => n + (l.game ? 1 : l.kind === 'custom' ? 0.3 : 0.5) + (l.odds != null ? 0.1 : 0), 0);
   const best = reads.reduce((a, b) => (score(b) > score(a) ? b : a));
   for (const l of best.legs) l.odds ??= reads.flatMap(r => r.legs).find(x => x.sel === l.sel && x.kind === l.kind && x.odds != null)?.odds ?? null;
-  // One leg price unreadable: the parlay price gives it away (separate games, no boost).
+  fillGap(best, ts.join());
+  return best;
+}
+// One leg price unreadable: the parlay price gives it away (separate games, no boost).
+function fillGap(best, all) {
   const gap = best.legs.filter(l => l.odds == null), games = new Set(best.legs.map(l => l.game && `${l.game.a}|${l.game.b}`));
-  if (gap.length === 1 && best.legs.length > 1 && best.legs.length === best.count && games.size === best.legs.length && best.odds && !/boost/i.test(ts.join())) {
+  if (gap.length === 1 && best.legs.length > 1 && best.legs.length === best.count && games.size === best.legs.length && best.odds && !/boost/i.test(all)) {
     const d = best.legs.reduce((n, l) => (l.odds ? n / toDec(l.odds) : n), toDec(best.odds));
     if (d > 1.01) gap[0].odds = toAm(d);
   }
+}
+
+/* ---------- FanDuel bet slip ---------- */
+export const isFd = t => /\bbets[il1]{1,3}p?\b/i.test(t) && !B365(t) && !DK.test(t) && !MGM.test(t);
+// Odds and times sit in a right-hand column, so OCR drops them on lines of their own. Put each
+// back with its pick or its game: "Pick +155 / MARKET / A @ B SAT 6:10PM ET".
+function tidyFd(text) {
+  const time = /^(?:(?:sun|mon|tue|wed|thu|fri|sat)[a-z]* )?\d{1,2}:\d\d ?[ap]m( et)?$/i, od = /^\W*[v▼]? ?([+-]\d{3,6})$/, game = l => / @ /.test(l);
+  const ls = text.split('\n').map(l => l.replace(/[−–—]/g, '-').replace(/\s+/g, ' ').replace(/\bcash ?out\b/i, '').replace(/\bclose$/i, '').trim())
+    .map(l => (/[a-z]{3}/.test(l) ? l : l.replace(/^.*?((\d+\+ |any ?time |1st |first |last |to (score|record) |player |alt )[A-Z].*)$/i, '$1')))
+    .filter(l => od.test(l) || time.test(l) || /\$/.test(l) || /[A-Za-z]{3}/.test(l) && !/^(balance|full game|\d% premium|valid on|straight bets|round robins|always accept|remove all)|reward|^\W*bets[il1]+p?\W*$/i.test(l));
+  const out = [];
+  let hold = null, when = null;
+  ls.forEach(l => {
+    const o = l.match(od), last = out.length - 1;
+    if (o) { if (last < 0 || game(out[last]) || hold) hold = o[1]; else if (!/[+-]\d{3}/.test(out[last])) out[last] += ' ' + o[1]; return; }
+    if (time.test(l)) { if (last >= 0 && game(out[last]) && !/\d:\d\d/.test(out[last])) out[last] += ' ' + l; else when = l; return; }
+    if (hold) { l += ' ' + hold; hold = null; }
+    if (when && game(l)) { l += ' ' + when; when = null; }
+    out.push(l);
+  });
+  return out.join('\n');
+}
+// shots: [[reading, second reading], ...], one pair per screenshot of the same slip.
+export function parseFd(shots, now = new Date()) {
+  const reads = shots.map(s => s.map(tidyFd).map(t => parseSlip([t], now, { split: false, dk: false, slip: true })));
+  const all = reads.flat(), pick = k => all.map(r => r[k]).find(v => v != null) ?? null;
+  const same = (x, y) => x.kind === y.kind && x.line === y.line && lev(norm(x.sel), norm(y.sel)) <= 1 && lev(norm(x.market), norm(y.market)) <= 2;
+  const best = { ...all[0], legs: [], stake: pick('stake'), odds: pick('odds'), count: pick('count'), ref: pick('ref'), nBets: Math.max(...all.map(r => r.nBets)) };
+  const add = (l, isNew) => {
+    const had = best.legs.find(x => same(x, l));
+    if (!had) return isNew && best.legs.push({ ...l });
+    had.odds ??= l.odds;
+    if (!had.game || !had.game.date && l.game?.date) had.game = l.game || had.game;
+  };
+  const ranked = reads.map(r => [...r].sort((x, y) => y.legs.length - x.legs.length));
+  const votes = all.map(r => r.odds).filter(v => v != null); // the price most readings agree on
+  best.odds = votes.sort((x, y) => votes.filter(v => v === y).length - votes.filter(v => v === x).length)[0] ?? null;
+  ranked.forEach(r => r[0].legs.forEach(l => add(l, l.kind !== 'custom' || shots.length === 1)));
+  ranked.forEach(r => r.slice(1).forEach(x => x.legs.forEach(l => add(l, best.count > best.legs.length && l.kind !== 'custom'))));
+  if (best.legs.length === 1 && best.legs[0].odds == null) best.legs[0].odds = best.odds;
+  if (best.legs.length > 1 && best.count > 1) fillGap(best, '');
   return best;
 }
 
@@ -333,7 +384,7 @@ function parseDk(texts, now) {
 function dropSummary(lines) {
   const out = [], loud = l => /[A-Z]{3}/.test(l) && !/[a-z]{2}/.test(l);
   for (let i = 0; i < lines.length; i++) {
-    if (loud(lines[i]) && /, /.test(lines[i]) && (PROP.test(lines[i]) || /SPREAD|MONEY ?LINE|TOTAL|OVER|UNDER/.test(lines[i])) && lines.slice(i + 1, i + 9).some(l => / @ | vs?\.? /i.test(l))) {
+    if (loud(lines[i]) && lines[i].length > 24 && /, /.test(lines[i]) && (PROP.test(lines[i]) || /SPREAD|MONEY ?LINE|TOTAL|OVER|UNDER/.test(lines[i])) && lines.slice(i + 1, i + 9).some(l => / @ | vs?\.? /i.test(l))) {
       while (loud(lines[i + 1] || '')) i++;
     } else out.push(lines[i]);
   }
@@ -351,7 +402,7 @@ function splitBets(text) {
   }
   return cuts.map((c, i) => lines.slice(c, cuts[i + 1]).join('\n'));
 }
-export function parseSlip(texts, now = new Date(), { split = true, dk = true } = {}) {
+export function parseSlip(texts, now = new Date(), { split = true, dk = true, slip = false } = {}) {
   if (split && !B365(texts[0])) {
     const parts = splitBets(texts[0]), other = splitBets(texts[1] || '');
     if (parts.length > 1) {
@@ -366,6 +417,7 @@ export function parseSlip(texts, now = new Date(), { split = true, dk = true } =
     const ls = t.split('\n'), k = ls.findIndex(l => /\bbets[il1]{1,3}p?\b/i.test(l));
     return (k > 0 && ls.slice(0, k).some(l => /\b(first|anytime|player|close)\b/i.test(l)) ? ls.slice(k) : ls).filter(l => !/boost.*\bavailable\b/i.test(l)).join('\n');
   });
+  if (dk && isFd(texts[0]) && !slip) return parseFd([texts], now);
   const lines = dropSummary(texts[0].split('\n').map(l => l.replace(/[−–—]/g, '-').replace(/\s+/g, ' ').trim()).filter(Boolean));
   const all = texts.join('\n').replace(/[−–—]/g, '-');
   const out = { legs: [], future: false, warn: [] };
@@ -438,7 +490,10 @@ export function parseSlip(texts, now = new Date(), { split = true, dk = true } =
   });
   // Tie each leg to a game: the next one below, or the one above when games are headings.
   const headings = games.length && out.legs.length && games[0].i < out.legs[0].i;
-  if (!mgm) for (const l of out.legs) l.game = (headings ? games.filter(g => g.i < l.i).pop() : games.find(g => g.i > l.i)) || (games.length === 1 ? games[0] : null);
+  if (slip && !/same game/i.test(all)) out.legs.forEach((l, k) => { // the game sits under its own pick, or was cut off
+    l.game = games.find(g => g.i > l.i && g.i < (out.legs[k + 1]?.i ?? Infinity)) || null;
+  });
+  else if (!mgm) for (const l of out.legs) l.game = (headings ? games.filter(g => g.i < l.i).pop() : games.find(g => g.i > l.i)) || (games.length === 1 ? games[0] : null);
 
   // A closed FanDuel parlay shows only icons and initials, not enough to follow safely.
   if (!out.legs.length && out.count > 1 && /\bdetails\b/i.test(all) && /\bleg\b.*parlay/i.test(all)) out.hidden = true;
@@ -497,7 +552,7 @@ export function teamScore(text, t) {
   const x = norm(text), full = norm(t.full), name = norm(t.name);
   if (!x) return 0;
   if (x === full || x === name) return 3;
-  if (full.startsWith(x + ' ')) return 2;
+  if (full.startsWith(x + ' ') || x.length > 7 && x.includes(' ') && full.startsWith(x)) return 2; // or cut off: "Montreal Ca..."
   const xt = x.split(' '), ft = full.split(' ');
   if (xt.length > 1 && xt[xt.length - 1] === ft[ft.length - 1]) return 2;
   if (x.length > 5 && (lev(x, full) <= 2 || lev(x, name) <= 1)) return 1.7;

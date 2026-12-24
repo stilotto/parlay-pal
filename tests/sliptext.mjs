@@ -1,6 +1,6 @@
 // node tests/sliptext.mjs
 import assert from 'node:assert/strict';
-import { parseSlip, statFor, findPlayer, teamScore } from '../js/sliptext.js';
+import { parseSlip, statFor, findPlayer, teamScore, parseFd } from '../js/sliptext.js';
 const now = new Date(2026, 11, 23, 9);
 // Real OCR output from a FanDuel placed bet and a DraftKings bet slip.
 let b = parseSlip(["Pittsburgh Steelers +1160\n&) TO MAKE AFC CHAMPIONSHIP GAME...\n@® Cash out $0.62\nWager: $1.00 Payout: $17.60\nNFL Futures 2026-27 FEB 14, 2027, 6:35PM ET\nBET ID: US-PA:01TEST\nPLACED: AUG 29, 7:56AM ET", '+1100'], now);
@@ -81,4 +81,16 @@ assert.equal(statFor('hockey', b.legs[0]).stat, 'goal');
 b = parseSlip(['1h 36m\nPlayer Goals Close\nFIRST ANYTIME\n[PN Sam Reinhart +1000 +1100\n[550 Jake Guentzel +1000 +155 +1000\n=D\n[357 Brandon Hagel +1100 +180 +1300\n© Betsiip $10 wins $1550\n£3 Jake Guentzel +155\n=D ANYTIME GOAL SCORER CASH OUT\n@ 25% Profit Boost 2 available ®\n7 VALID ON ANY SPORT/EVENT, -2... 12/29/26\nWAGER\n$\nALWAYS ACCEPT ODDS MOVEMENTS (7) 1]',
   '1h 36m\nPlayer Goals\nClose\nFIRST\nANYTIME\n$10 wins $15.50\n4\n(1] Betslip\nJake Guentzel\n+155\n7) ANYTIME GOAL SCORER\nCASH OUT'], now);
 assert.deepEqual([b.odds, b.boosted, b.stake, dkLegs(b)], [155, undefined, null, ['prop|Jake Guentzel|155|||']]);
+// Real OCR output from FanDuel: an 8-leg slip over overlapping screenshots, given out of order.
+const foot = '8 leg Parlay CASH OUT v +141886\n@ 25% Profit Boost 2 available ©\n7 VALID ON ANY SPORT/EVENT, -2... 12/29/26\nFull Game Bet Protection ®\n3% PREMIUM APPLIES\nWAGER TO WIN\n$10 $14,188.67\nRound Robins >\nALWAYS ACCEPT ODDS MOVEMENTS (7) A\nAccept and place bet\nTO WIN: $14,188.67';
+const shot1 = ['(5) Betslip\nBALANCE: $10.00\nJake Guentzel\neG a ANYTIME GOAL SCORER\nTampa Bay Lightning @ Florida Pant...\nTank Bigsby\n©)  ) 1ST TOUCHDOWN SCORER\nHouston Texans @ Philadelphia Eagles\nSimon Holmstrom\n(© ANYTIME GOAL SCORER\nNew York Islanders @ Boston Bruins\nTage Thompson\n(© ANYTIME GOAL SCORER\nNew Jersey Devils @ Buffalo Sabres\n8 leg Parlay CASH OUT\nClose\n+155\nCASH OUT\nSAT 6:10PM ET\n+650\nCASH OUT\n8:15PM ET\n+230\nCASH OUT\nSAT 7:07PM ET\n+120\nCASH OUT\nSAT 7:08PM ET\nv +141886\nWAGER TO WIN\n$10 $14,188.67',
+  'J\n9:28\n12m\nBetslip\nClose\n0\nBALANCE: $10.00\nJake Guentzel\n+155\nANYTIME GOAL SCORER\nCASH OUT\n¥\nTampa Bay Lightning @ Florida Pant...\nSAT 6:10PM ET\n+650\nTank Bigsby\n1ST TOUCHDOWN SCORER\nCASH OUT\nS)\nHouston Texans @ Philadelphia Eagles\n8:15PM ET\n+230\nSimon Holmstrom\nCASH OUT\n(© ANYTIME GOAL SCORER\nNew York Islanders @ Boston Bruins\nSAT 7:07PM ET\nTage Thompson\n+120\nCASH OUT\n(© ANYTIME GOAL SCORER\nSAT 7:08PM ET\nNew Jersey Devils @ Buffalo Sabres\nv +141886\n8 leg Parlay CASH OUT\nWAGER\nTO WIN\n$10\n$14,188.67'];
+const shot2 = ['Betsli\n8] P Close\nBALANCE: $10.00\nTage Thompson +120\n©) ANYTIME GOAL SCORER CASH OUT\nNew Jersey Devils @ Buffalo Sabres SAT 7:08PM ET\nCole Caufield +125\n© = ANYTIME GOAL SCORER CASH OUT\nToronto Maple Leafs @ Montreal Ca... SAT 7:09PM ET\nJalen Brunson © +140\n© Q | 3+ THREES CASH OUT\n‘ San Antonio Spurs @ New York Kni... FRI 12:00PM ET\nJayson Tatum @ -180\ne . 3+ THREES CASH OUT\n4 Miami Heat @ Boston Celtics FRI 2:30PM ET\n' + foot];
+const shot3 = ['Betsli\n8] P Close\nBALANCE: $10.00\nSan Antonio Spurs @ New York Knit... FRI 1Z:0UFNM EI\nJayson Tatum @ -180\ne , 3+ THREES CASH OUT\nNy Miami Heat @ Boston Celtics FRI 2:30PM ET\nJaylen Brown @ -460\n©) 8 1+ THREES CASH OUT\n76 Philadelphia 76ers @ Los Angeles L... FRI 5:00PM ET\nStraight Bets (i) v\n' + foot];
+b = parseFd([shot2, shot3, shot1], now);
+assert.deepEqual([b.stake, b.odds, b.count], [10, 141886, 8]);
+assert.deepEqual(b.legs.map(l => [l.sel, l.odds, l.game.b, l.game.date?.getDate()].join('|')).sort(), ['Cole Caufield|125|Montreal Ca|26', 'Jake Guentzel|155|Florida Pant|26',
+  'Jalen Brunson|140|New York Kni|25', 'Jaylen Brown|-460|Los Angeles L|25', 'Jayson Tatum|-180|Boston Celtics|25', 'Simon Holmstrom|230|Boston Bruins|26', 'Tage Thompson|120|Buffalo Sabres|26', 'Tank Bigsby|650|Philadelphia Eagles|']);
+assert.equal(statFor('football', b.legs.find(l => /Tank/.test(l.sel))), null); // first touchdown isn't anytime touchdown
+assert.ok(teamScore('Los Angeles L', { full: 'Los Angeles Lakers', name: 'Lakers', abbr: 'LAL' }) && !teamScore('Los Angeles L', { full: 'LA Clippers', name: 'Clippers', abbr: 'LAC' }));
 console.log('ok');

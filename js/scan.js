@@ -1,7 +1,7 @@
 // Screenshot → bet. Text recognition runs on the phone (vendored Tesseract), so the
 // picture is never uploaded. Then teams and players are matched to ESPN's games.
 import { LEAGUES, scoreboard, roster, ymd } from './espn.js';
-import { parseSlip, statFor, teamScore, findPlayer, norm } from './sliptext.js';
+import { parseSlip, statFor, teamScore, findPlayer, norm, isFd, parseFd } from './sliptext.js';
 import { uid } from './store.js';
 
 const DIR = new URL('../vendor/tesseract/', import.meta.url).href;
@@ -55,7 +55,8 @@ export async function readShots(files, say) {
     each.push(...(one.bets || [one]));
     nBets = Math.max(nBets, one.nBets);
   }
-  const texts = [main.join('\n'), extra.join('\n')];
+  const texts = [main.join('\n'), extra.join('\n')], shots = main.map((a, i) => [a, extra[i]]);
+  if (!many && files.length > 1 && main.every((a, i) => isFd(a) || isFd(extra[i]))) return { ...parseFd(shots), nBets, texts };
   if (many) { const bets = each.filter(b => b.legs.length || b.hidden); return { ...bets[0], nBets: bets.length, bets, texts }; }
   return { ...parseSlip(texts, new Date(), { split: false }), nBets, texts }; // several screenshots of one bet
 }
