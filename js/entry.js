@@ -178,7 +178,7 @@ function vProp() {
   return `<div class="bh"><button class="x back" data-act="back" aria-label="Back">←</button><h2>Player prop</h2><button class="x" data-act="close" aria-label="Close">✕</button></div>
     <div class="pcard" style="--a:${teamColor(team.color)}">${face(p.player.img, p.player.name, 'face big')}<div><b>${esc(p.player.name)}</b><small>${esc(team.name)} · ${esc(p.player.pos)}</small></div></div>
     <div class="chips wrap">${chips}</div>
-    ${d.yes ? `<p class="hint">Hits if ${esc(p.player.name.split(' ').slice(-1)[0])} records at least one.</p>` : `
+    ${d.yes ? `<p class="hint">Hits if ${esc(p.player.name.split(' ').slice(-1)[0])} ${d.first ? `scores the game's first ${d.first}` : 'records at least one'}.</p>` : `
       <div class="row2"><div class="seg sm"><button class="${p.side === 'over' ? 'on' : ''}" data-act="pside" data-k="over">Over</button><button class="${p.side === 'under' ? 'on' : ''}" data-act="pside" data-k="under">Under</button></div>
       ${lineField('prop', p.line, d.unit === 'yds' ? 1 : 0.5)}</div>`}
     <label class="lbl">Odds for this leg <small>(optional, makes the hit chance smarter)</small></label>

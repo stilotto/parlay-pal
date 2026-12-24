@@ -29,6 +29,11 @@ const YES = new Set(['td', 'goal', 'hr']);
 // → { stat, side, line } or null when we can't track it.
 export function statFor(sport, leg) {
   const t = norm(`${leg.market} ${leg.sel}`);
+  const only = /\b(half|quarter|period|inning|team|either|or)\b/.test(t) || /\b(last|2nd|3rd|4th)\b/.test(t) ? null : t.match(/\b(?:first|1st) (?:any ?time )?(touchdown|td|goal)\b/)?.[1];
+  if (only && (leg.line ?? 0.5) === 0.5) {
+    if (sport === 'football' && only !== 'goal') return { stat: 'firsttd', side: 'over', line: 0.5 };
+    if (sport === 'hockey' && only === 'goal') return { stat: 'firstgoal', side: 'over', line: 0.5 };
+  }
   if (/\b(first|1st|last|2nd|3rd|4th|half|quarter|period|inning)\b/.test(t)) return null;
   const hit = STATS[sport]?.find(([re]) => re.test(t.replace(/\d+\+/g, ' ').replace(/\s+/g, ' ')));
   if (!hit || !hit[1]) return null;
@@ -279,6 +284,9 @@ function dkBets(text) {
 }
 // Rewrites DraftKings' layouts into the plain "pick / market / A @ B time" the main parser reads.
 function tidyDk(text) {
+  // An open slip sits over the sportsbook page: read from "Bet Slip" down.
+  const slip = text.split('\n').findIndex(l => /^\W*(\d\W+)?bet slip\W*$/i.test(l));
+  if (slip >= 0) text = text.split('\n').slice(slip + 1).filter(l => !/fee added|bet protection/i.test(l)).join('\n');
   const src = (dkBets(text)[0] || text).split('\n').map(l => l.replace(/[−–—]/g, '-').replace(/\s+/g, ' ').trim())
     .filter(l => /[A-Za-z]{3}|\d|^\W*[A-Z]{2}\b/.test(l) && !/^\W*[A-Z]?\d{3,4}\W*$/.test(l.replace(/^[+-]\d+$/, 'odds')) && !/\b(horse bets|betting groups|game lines|player props|td scorers)\b/i.test(l));
   let ls = [];
@@ -286,7 +294,12 @@ function tidyDk(text) {
     if (/^[+-]\d{3,6}$/.test(l)) { ls.push(l); return; }
     if (i && /\bpick\b.*(parlay|sgp)/i.test(src[i - 1]) && /, /.test(l)) return; // the legs again, as one line
     const one = l.match(/^(.+?) ?[|] ?(.+)$/);
-    if (one && (DK_MKT.test(one[2]) || PROP.test(one[2]) && !/[+-]\d{3}/.test(one[2]))) return ls.push(one[1], one[2]);
+    if (one && (DK_MKT.test(one[2]) || PROP.test(one[2]) && !/[+-]\d{3}/.test(one[2]))) {
+      // "220+ | C.J. Stroud Passing Yards": put the player with the number
+      const who = /^\W*(\d+\+|(over|under) [\d.]+)$/i.test(one[1]) && one[2].match(/^(.+?) ((?:alt|pass|rush|rec|point|assist|rebound|goal|shot|three|3|made|strikeout|hit|home|total|save)\w*\b.*)$/i);
+      return who ? ls.push(`${who[1]} ${one[1].replace(/^\W+/, '')}`, who[2]) : ls.push(one[1], one[2]);
+    }
+    if (/ @ /.test(l)) l = l.replace(/_+ ?\W?\w?(?= )/g, ' '); // what's left of a dashed underline
     ls.push(l.replace(/^[a-z]{1,2} (?=[A-Z]{2,3} [A-Z])/, ''));
   });
   // "CIN  Sat 4:30 PM  IND", on one line or three
@@ -525,7 +538,11 @@ export function parseSlip(texts, now = new Date(), { split = true, dk = true, sl
 
   // Odds. Wager and payout are the most reliable numbers, so they win over misread odds.
   const cand = [...new Set([...all.matchAll(ODDS)].map(m => (m[1] === '+' ? 1 : -1) * +m[2]))].filter(a => Math.abs(a) >= 100);
-  if (wager > 0 && payout > wager) {
+  const printed = lines.filter(l => /parlay|\bleg\b|picks/i.test(l)).map(l => [...l.matchAll(ODDS)].map(m => (m[1] === '+' ? 1 : -1) * +m[2]).pop()).find(a => a != null);
+  // DraftKings' button can still show the last bet's "$1.00 pays $1.94" before a wager is typed in.
+  const stale = wager > 0 && payout > wager && printed != null && /place bet/i.test(all) && Math.max(toDec(printed) * wager / payout, payout / wager / toDec(printed)) > 2.2;
+  if (stale) { out.odds = printed; out.stake = null; }
+  else if (wager > 0 && payout > wager) {
     const d = payout / wager;
     out.odds = cand.find(a => Math.abs(toDec(a) / d - 1) < 0.012) ?? toAm(d);
   } else {

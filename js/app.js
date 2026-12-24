@@ -55,6 +55,7 @@ async function refresh() {
         const m = { ...old, ...Object.fromEntries(Object.entries(s).filter(([, v]) => v != null)) };
         if (!s.home) { m.home = old.home; m.away = old.away; }
         m.finalBox = s.state === 'post';
+        m.first = s.first; // a score can be taken back on review
         evs.set(k, m);
       } catch { /* try next round */ }
     }));
@@ -89,6 +90,11 @@ function needText(l, lr, e, res) {
   const st = lr.status, d = l.kind === 'prop' ? statDef(l.lg, l.stat) : null;
   if (st === 'void') return 'Doesn\'t count';
   if (res && st !== 'won' && st !== 'lost') return 'Bet was already decided';
+  if (d?.first) {
+    if (st === 'won') return `Scored the first ${d.first}`;
+    if (st === 'lost') return lr.by ? `${lr.by} scored first` : 'Someone else scored first';
+    return lr.ask ? 'Can\'t tell who scored first. Tap to mark it' : `Needs the game's first ${d.first}`;
+  }
   if (d) {
     const u = d.unit || '', cur = lr.cur;
     if (st === 'won') return d.yes ? 'Done' : cur != null ? `Done with ${cur} ${u}` : 'Done';
@@ -138,8 +144,8 @@ function logPlays(s, a, b) {
     const who = l.player?.name;
     if (x.status !== y.status && y.status === 'won') {
       clock = clockWords(e, l.lg) || clock;
-      out.push([4, d ? (d.yes ? `${who} ${{ td: 'scores a touchdown', goal: 'scores', hr: 'homers' }[d.id] || 'did it'}!` : l.side === 'under' ? `${who} stays under ${l.line} ${d.unit}!` : `${who} clears ${l.line} ${d.unit}!`) : `${legLabel(l)}: done!`]);
-    } else if (x.status !== y.status && y.status === 'lost') { clock = clockWords(e, l.lg) || clock; out.push([5, `${legLabel(l)} is out`]); }
+      out.push([4, d ? (d.yes ? `${who} ${{ td: 'scores a touchdown', firsttd: 'scores the first touchdown', firstgoal: 'scores the first goal', goal: 'scores', hr: 'homers' }[d.id] || 'did it'}!` : l.side === 'under' ? `${who} stays under ${l.line} ${d.unit}!` : `${who} clears ${l.line} ${d.unit}!`) : `${legLabel(l)}: done!`]);
+    } else if (x.status !== y.status && y.status === 'lost') { clock = clockWords(e, l.lg) || clock; out.push([5, d?.first && y.by ? `${y.by} scores first, so ${legLabel(l)} is out` : `${legLabel(l)} is out`]); }
     else if (d && x.cur != null && y.cur > x.cur && LEAGUES[l.lg].sport !== 'basketball') {
       clock = clockWords(e, l.lg) || clock;
       out.push([2, `${who} adds ${y.cur - x.cur} ${d.unit || ''}, now ${y.cur}`]);

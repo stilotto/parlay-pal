@@ -13,7 +13,7 @@ assert.deepEqual([b.stake, b.odds, b.count, b.legs.map(l => l.kind).join()], [10
 assert.equal(statFor('football', b.legs[0]).stat, 'td');
 assert.deepEqual(statFor('hockey', b.legs[2]), { stat: 'pts', side: 'over', line: 0.5 });
 assert.match(b.legs[2].sel, /McDavid/);
-assert.equal(statFor('football', { sel: 'Josh Allen', market: 'First Touchdown Scorer', line: null }), null);
+assert.equal(statFor('football', { sel: 'Josh Allen', market: 'First Touchdown Scorer', line: null })?.stat, 'firsttd');
 // Real OCR output from BetMGM: parlay slip, same-game parlay slip, placed bet.
 const short = b => [b.stake, b.odds, b.count, ...b.legs.map(l => [l.sel, l.odds, l.line, l.game?.a, l.game?.b, statFor('football', l)?.stat].join('|'))];
 b = parseSlip(['Parlays AN\n2 Legs (i) +1149 $1.00\nView parlay “ Payout: $12.50\nStraights (2) A\nx Yes +155\nSaquon Barkley to score 1+\nTDs\nHouston Texans @ Philadelphia\nEagles\nStake\nx Yes +390\nCaleb Williams to score 1+\nTDs\nGreen Bay Packers @ Chicago\nBears\nStake\nXX) Clear All 5%\nTotal stake $1.00\nTotal payout $12.50\nPlace Bet $1.00'], now);
@@ -91,6 +91,13 @@ b = parseFd([shot2, shot3, shot1], now);
 assert.deepEqual([b.stake, b.odds, b.count], [10, 141886, 8]);
 assert.deepEqual(b.legs.map(l => [l.sel, l.odds, l.game.b, l.game.date?.getDate()].join('|')).sort(), ['Cole Caufield|125|Montreal Ca|26', 'Jake Guentzel|155|Florida Pant|26',
   'Jalen Brunson|140|New York Kni|25', 'Jaylen Brown|-460|Los Angeles L|25', 'Jayson Tatum|-180|Boston Celtics|25', 'Simon Holmstrom|230|Boston Bruins|26', 'Tage Thompson|120|Buffalo Sabres|26', 'Tank Bigsby|650|Philadelphia Eagles|']);
-assert.equal(statFor('football', b.legs.find(l => /Tank/.test(l.sel))), null); // first touchdown isn't anytime touchdown
+assert.equal(statFor('football', b.legs.find(l => /Tank/.test(l.sel))).stat, 'firsttd'); // not the same as anytime
+assert.equal(statFor('hockey', { sel: 'Jake Guentzel', market: 'First Goal Scorer' }).stat, 'firstgoal');
+for (const m of ['Last TD Scorer', '1st Team TD Scorer', '1st Half First TD Scorer']) assert.equal(statFor('football', { sel: 'A B', market: m }), null);
 assert.ok(teamScore('Los Angeles L', { full: 'Los Angeles Lakers', name: 'Lakers', abbr: 'LAL' }) && !teamScore('Los Angeles L', { full: 'LA Clippers', name: 'Clippers', abbr: 'LAC' }));
+// Real OCR output from DraftKings: a same-game slip over the betting page, with a leftover payout on the button.
+b = parseSlip(["2h 55m | EE»\n& NFL v w jol\n(eens) ® Feed Christmas Specials 4\nGame Lines TD Scorers Player Props Player S\nTD Exotics Either Anytime TD\n2)? HOU Texans PHI Eagles /Z&/\nBet Slip\nClear All\nWw $0.00 o\nSame Game Parlay Singles\n2 Pick Parlay +1200\nHQU Texans @ PHI Eagles_» Today 8:15 PM Cash out (©\n220+ | C.J. Stroud Passing Yards\nNico Collins | First TD Scorer\n+ Add Picks Turn to SGPx\n5H View Rewards\n©) Upgrade to Full Game Bet Protection © aR\n3% fee added to your wager\nPlace Bet $1.00\nTotal Payout: $1.94",
+  "9:50\nGy ore\nGame Lines TD Scorers Player Props Player S\nEither Anytime TD\nTD Exotics\nHOU Texans\nPHI Eagles #&\nBet Slip\nClear All\nSame Game Parlay Singles\n2 Pick Parlay\n+1200\nsare LatliS A LLC =\nHOU Texans @ PHI Eagles_e Today 8:15 PM\neR. SMS) Pele TINE\nCash out ®\n220+ | C.J. Stroud Passing Yards\nNico Collins | First TD Scorer\n+ Add Picks\nTurn to SGPx\nPlace Bet $1.00\nTotal Payout: $1.94"], now);
+assert.deepEqual([b.stake, b.odds, b.count, b.legs.map(l => [l.sel, l.market, l.line, statFor('football', l).stat, l.game.date.getDate()].join('|'))],
+  [null, 1200, 2, ['C.J. Stroud 220+|Passing Yards|219.5|passyds|23', 'Nico Collins|First TD Scorer||firsttd|23']]);
 console.log('ok');

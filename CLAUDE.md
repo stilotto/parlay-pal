@@ -25,7 +25,8 @@ build step, no npm dependencies. Google Fonts is the only other external request
 - `js/scan.js`: screenshot entry. OCR on the device (vendored Tesseract in
   `vendor/tesseract/`, loaded on first use), then matches teams and players to ESPN.
 - `js/sliptext.js`: pure parser from OCR text to a bet (FanDuel, DraftKings, BetMGM, bet365; bet
-  slips and placed bets). Run `node tests/sliptext.mjs` after changing it.
+  slips and placed bets). Run `node tests/sliptext.mjs` after changing it
+  (and `node tests/first.mjs` after changing first-scorer logic).
 - `js/xmas.js`: the Christmas greeting (canvas show, synthesized bells). Plays once per
   device (`localStorage` `parlaypal.xmas26`), replays from the footer and Settings, and
   `?xmas` always plays it. An inline script in `index.html` covers the board first.
@@ -71,5 +72,7 @@ build step, no npm dependencies. Google Fonts is the only other external request
 - A closed FanDuel slip shows no teams: `nextGame` in `scan.js` looks through ESPN rosters for
   the player's next game and asks her to check it. "Boost 2 available" means not applied.
 - FanDuel's slip (`parseFd`): every screenshot and both readings are parsed separately, then
-  legs are merged, so overlaps and any order are fine. First-touchdown bets are settled by hand.
+  legs are merged, so overlaps and any order are fine.
+- First touchdown / first goal (`firsttd`, `firstgoal`): `firstScore` in `espn.js` finds the first
+  scoring play, `evalFirst` in `model.js` settles the leg. If it can't tell, she marks it by hand.
 - Futures and anything that can't be matched become `custom` legs settled by hand.

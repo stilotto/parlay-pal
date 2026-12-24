@@ -6,7 +6,7 @@ export const dec = a => (a > 0 ? 1 + a / 100 : 1 + 100 / -a);
 export const toAm = d => (d >= 2 ? Math.round((d - 1) * 100) : Math.round(-100 / (d - 1)));
 export const implied = a => 1 / dec(a);
 const VIG = 1.045;
-const FUTURE_VIG = 1.25; // books keep far more on season-long bets
+const FUTURE_VIG = 1.25; // books keep far more on season-long and first-scorer bets
 export const fair = (a, vig = VIG) => clamp(implied(a) / vig, 0.0001, 0.995);
 export const fmtOdds = a => (a == null || !isFinite(a) ? '—' : (a > 0 ? '+' : '') + Math.round(a));
 export const money = (v, sign = false) => {
@@ -53,7 +53,12 @@ export function elapsed(ev) {
 // parlay's odds when the leg odds were left blank.
 export function priors(slip) {
   const n = slip.legs.length;
-  const known = slip.legs.map(l => (l.odds != null && isFinite(l.odds) ? fair(l.odds, l.future ? FUTURE_VIG : VIG) : null));
+  const known = slip.legs.map(l => (l.odds != null && isFinite(l.odds) ? fair(l.odds, l.future || /^first/.test(l.stat || '') ? FUTURE_VIG : VIG) : null));
+  // Blank prices share the parlay's odds evenly, except first scorers, which are always long shots.
+  if (slip.odds != null && known.filter(x => x == null).length > 1) {
+    const room = implied(slip.odds) / Math.pow(VIG, n);
+    slip.legs.forEach((l, i) => { if (known[i] == null && /^first/.test(l.stat || '') && known.filter(x => x == null).length > 1 && room < 0.09) known[i] = 0.1; });
+  }
   const unk = known.filter(x => x == null).length;
   let fill = 0.5;
   if (unk && slip.odds != null) {
@@ -107,6 +112,7 @@ export function evalLeg(leg, ev, p0) {
 
   if (leg.kind === 'prop') {
     const def = statDef(leg.lg, leg.stat);
+    if (def?.first) return evalFirst(leg, ev, p0, def, rem);
     const v = statValue(ev.box, leg.player?.id, def);
     const line = def?.yes ? 0.5 : leg.line, over = leg.side !== 'under';
     const cur = v ?? 0;
@@ -131,6 +137,32 @@ export function evalLeg(leg, ev, p0) {
     return { status: st, p: clamp(over ? pOver : 1 - pOver, 0.001, 0.999), cur, prog };
   }
   return { status: 'open', p: p0 };
+}
+
+const plain = s => String(s || '').toLowerCase().normalize('NFD').replace(/[^a-z ]/g, '').replace(/ (jr|sr|ii|iii|iv)$/, '').trim();
+// First touchdown / first goal: decided by the first score of the game, whoever gets it.
+function evalFirst(leg, ev, p0, def, rem) {
+  const fin = ev.state === 'post', me = leg.player || {};
+  if (ev.state === 'pre') return { status: 'pending', p: p0 };
+  const won = { status: 'won', p: 1 }, lost = by => ({ status: 'lost', p: 0, by });
+  const f = ev.first;
+  if (f) {
+    if (f.id && me.id) return f.id === String(me.id) ? won : lost(f.name);
+    const a = plain(f.name).split(' '), b = plain(me.name).split(' ');
+    if (a.join(' ') === b.join(' ')) return won;
+    // "Gabe Davis" and "Gabriel Davis" may be one player: only sure if the names really differ.
+    if (a[a.length - 1] !== b[b.length - 1] || a[0][0] !== b[0][0] || Object.values(ev.box || {}).some(p => plain(p.name) === a.join(' '))) return lost(f.name);
+    return { status: fin ? 'open' : 'live', p: 0.5, ask: true };
+  }
+  // No play list: the box score can still settle it when only one side of the question has scored.
+  const base = statDef(leg.lg, def.of), mine = statValue(ev.box, me.id, base) || 0;
+  let others = 0;
+  for (const id in ev.box || {}) if (id !== String(me.id)) others += statValue(ev.box, id, base) || 0;
+  if (others && !mine) return lost('');
+  if (mine && !others && def.of === 'goal') return won;
+  if (mine) return { status: fin ? 'open' : 'live', p: 0.5, ask: true };
+  if (fin) return ev.box && Object.keys(ev.box).length ? { status: 'open', p: 0.5, ask: true } : { status: 'live', p: p0 };
+  return { status: 'live', p: clamp(p0 * (1 - Math.exp(-def.rate * rem)) / (1 - Math.exp(-def.rate)), 0.001, 0.999) };
 }
 
 // → { status: open|won|lost|void|cashed, p, payout, ev, legs:[...] }

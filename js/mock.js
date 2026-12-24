@@ -201,6 +201,15 @@ export async function mock(path) {
       .map(x => ({ athlete: { id: x.p.id, displayName: x.p.displayName }, stats: keys.map(k => { const v = t.out.get(x.p.id).v[FIELD[k] || k] || 0; return k.includes('-') ? `${v}-${v + 3}` : String(v); }) })),
   })) }));
   const out = { header: { competitions: [{ date: new Date(g.start).toISOString(), status: status(lg, g), competitors: competitors(lg, g) }] }, boxscore: { players: box } };
+  if (sp === 'football' || sp === 'hockey') {
+    let h = 0, a = 0;
+    const sc = t.sc.ev.filter(e => e.t <= t.f && e.pts).sort((x, y) => x.t - y.t).map(e => {
+      e.team === 'h' ? (h += e.pts) : (a += e.pts);
+      return sp === 'hockey' ? { scoringPlay: true, type: { text: 'Goal' }, text: `${e.who.p.displayName} Goal (1) Wrist Shot`, participants: [{ athlete: { id: e.who.p.id, displayName: e.who.p.displayName } }], homeScore: h, awayScore: a }
+        : { type: { text: e.who ? 'Passing Touchdown' : 'Field Goal Good' }, scoringType: { name: e.who ? 'touchdown' : 'field-goal' }, text: e.who ? `${e.who.p.displayName} 12 Yd pass from ${e.qb.p.displayName}` : 'Kicker 31 Yd Field Goal', homeScore: h, awayScore: a };
+    });
+    sp === 'hockey' ? (out.plays = sc) : (out.scoringPlays = sc);
+  }
   if (sp === 'football' || sp === 'basketball') {
     const s = sp === 'football' ? 13.5 : 12, rem = Math.max(1 - t.f, 1e-3), z = (t.hs - t.as) / (s * Math.sqrt(rem));
     out.winprobability = [{ homeWinPercentage: 1 / (1 + Math.exp(-1.7 * z)) }];

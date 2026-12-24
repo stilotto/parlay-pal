@@ -8,6 +8,7 @@ const FB = [
   { id: 'td', name: 'Anytime TD', yes: true, verb: 'anytime TD', dist: 'p',
     parts: [['rushing.rushingtouchdowns', 'rushing.#td'], ['receiving.receivingtouchdowns', 'receiving.#td'],
             ['kickreturns.kickreturntouchdowns'], ['puntreturns.puntreturntouchdowns']] },
+  { id: 'firsttd', name: 'First TD', yes: true, first: 'touchdown', rate: 4.8, verb: 'first TD', of: 'td' },
   { id: 'recyds', name: 'Rec yds', unit: 'yds', dist: 'n', cv: 0.55, line: 44.5, parts: [['receiving.receivingyards', 'receiving.#yds']] },
   { id: 'rushyds', name: 'Rush yds', unit: 'yds', dist: 'n', cv: 0.5, line: 54.5, parts: [['rushing.rushingyards', 'rushing.#yds']] },
   { id: 'passyds', name: 'Pass yds', unit: 'yds', dist: 'n', cv: 0.3, line: 224.5, parts: [['passing.passingyards', 'passing.#yds']] },
@@ -27,6 +28,7 @@ const BB = [
 ];
 const HK = [
   { id: 'goal', name: 'Anytime goal', yes: true, verb: 'to score', dist: 'p', parts: [['*.goals', '*.#g']] },
+  { id: 'firstgoal', name: 'First goal', yes: true, first: 'goal', rate: 6, verb: 'first goal', of: 'goal' },
   { id: 'pts', name: 'Points', unit: 'pts', dist: 'p', line: 0.5, parts: [['*.goals', '*.#g'], ['*.assists', '*.#a']] },
   { id: 'ast', name: 'Assists', unit: 'ast', dist: 'p', line: 0.5, parts: [['*.assists', '*.#a']] },
   { id: 'sog', name: 'Shots on goal', unit: 'SOG', dist: 'p', line: 2.5,
@@ -131,9 +133,27 @@ export async function summary(lg, id) {
       }
     }
   }
+  out.first = firstScore(L.sport, d);
   const w = d.winprobability;
   if (Array.isArray(w) && w.length) out.wp = w[w.length - 1].homeWinPercentage ?? null;
   return out;
+}
+
+// Who scored the game's first touchdown or goal: { id, name }, or null if nobody has (or it
+// can't be told). Football lists scoring plays; hockey marks them in the play-by-play.
+export function firstScore(sport, d) {
+  if (sport !== 'football' && sport !== 'hockey') return null;
+  const all = d.scoringPlays?.length ? d.scoringPlays : (d.plays || []).filter(p => p.scoringPlay);
+  const kind = p => `${p.scoringType?.name || ''} ${p.scoringType?.abbreviation || ''} ${p.type?.text || ''} ${p.type?.abbreviation || ''}`;
+  const list = all.filter(p => (sport === 'hockey' ? !/shootout/i.test(kind(p)) : /touchdown|\btd\b/i.test(kind(p))));
+  const total = p => (+p.homeScore || 0) + (+p.awayScore || 0);
+  const p = list.sort((a, b) => total(a) - total(b))[0];
+  if (!p) return null;
+  const who = (p.participants || p.athletesInvolved || []), t = String(p.text || '');
+  // "Nico Collins 14 Yd pass from ...", "Jake Guentzel Goal (12) Wrist Shot, assists: ..."
+  const name = (sport === 'football' ? t.match(/^(.+?)\s+\d+\s*(?:yd|yard)/i) || t.match(/^(.+?)\s+(?:fumble|interception|blocked|kickoff|punt)\b/i) : t.match(/^(.+?)\s+goal\b/i) || t.match(/goal scored by (.+?)(?: assisted|,|\(|$)/i))?.[1]?.trim();
+  const a = who.find(x => /scorer/i.test(x.type || x.playerType?.type || x.playerType?.name || ''))?.athlete || (sport === 'hockey' ? who[0]?.athlete : null);
+  return a?.id || name ? { id: a?.id ? String(a.id) : null, name: a?.displayName || name || '' } : null;
 }
 
 export async function roster(lg, teamId) {
