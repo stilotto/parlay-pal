@@ -65,4 +65,7 @@ build step, no npm dependencies. Google Fonts is the only other external request
   "Which bet?". Bets already marked won or lost skip ESPN and go to Settled.
 - FanDuel: a closed parlay (no DETAILS) comes back `hidden`, and she is asked to open it.
   `splitBets` cuts a My Bets screen into separate bets for the chooser.
+- DraftKings (`parseDk`): `tidyDk` rewrites its slip, receipt and My Activity layouts into
+  plain lines, both OCR readings are parsed and the fuller one wins (dashed underlines hide
+  games in one of them). Settled box scores aren't read yet.
 - Futures and anything that can't be matched become `custom` legs settled by hand.

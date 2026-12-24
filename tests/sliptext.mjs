@@ -1,6 +1,6 @@
 // node tests/sliptext.mjs
 import assert from 'node:assert/strict';
-import { parseSlip, statFor, findPlayer } from '../js/sliptext.js';
+import { parseSlip, statFor, findPlayer, teamScore } from '../js/sliptext.js';
 const now = new Date(2026, 11, 23, 9);
 // Real OCR output from a FanDuel placed bet and a DraftKings bet slip.
 let b = parseSlip(["Pittsburgh Steelers +1160\n&) TO MAKE AFC CHAMPIONSHIP GAME...\n@® Cash out $0.62\nWager: $1.00 Payout: $17.60\nNFL Futures 2026-27 FEB 14, 2027, 6:35PM ET\nBET ID: US-PA:01TEST\nPLACED: AUG 29, 7:56AM ET", '+1100'], now);
@@ -59,4 +59,19 @@ assert.deepEqual([b.stake, b.odds, b.count, b.nBets, b.legs.map(l => [l.kind, l.
 assert.equal(statFor('football', b.legs[0]).stat, 'td');
 b = parseSlip(["4:59\nOpen Settled Saved\ni Rewards Points awarded once bet settles.\nPA vv op oO Live Cash Out\n2 Leg Same Game Parlay™ +899\n2\nC.STROUD HOU\nATD 7.0\n@® Cash out $1.00\nWager: $1.00 Payout: $9.99\n=) (™ Share & Reuse DETAILS vv\nPittsburgh Steelers +440 +660\n2) TO MAKE AFC DIVISIONAL ROUND 20...\n@® Cash out $1.01\nWager: $1.00 Payout: $7.60\n=) (™ Share & Reuse DETAILS A\nLPARAM 4 PTS PENDING ® PROFIT BOOST 50%\nHome Rewards My Bets Casino All Sports"], now);
 assert.deepEqual(b.bets.map(x => [!!x.hidden, x.count, x.odds, x.legs[0]?.sel, x.legs[0]?.odds]), [[true, 2, 899, undefined, undefined], [false, null, 660, 'Pittsburgh Steelers to make AFC Divisional Round', 440]]);
+// Real OCR output from DraftKings: one parlay as a bet slip, a receipt and in My Activity (both readings of each).
+const dkLegs = x => x.legs.map(l => [l.kind, l.sel, l.odds, l.game?.a, l.game?.b, l.game?.date?.getDate()].join('|'));
+b = parseSlip(['& NFL v w jol\nGame Lines TD Scorers Player Props Player Stack\nBet Slip\nClear All\nWw $0.00 °\nParlay Singles\n2 Pick Parlay cashout ) +551\nIND Colts | Moneyline\nCLE Browns @ BAL Ravens * Sun 1:00 PM\nBAL Ravens | Moneyline\n5H View Rewards\n1 2 3\n4 5 6\n0 XJ\nEnter Wager Amount\n$20.00 pays $130.29',
+  '& NFL v\nGame Lines TD Scorers Player Props Player Stack\nBet Slip\nClear All\n1 e\nww $0.00\nParlay Singles\n2 Pick Parlay\n+551\nCash out ®\npo AAR EAR\nCIN Bengals @ IND Colts * Sat 4:30 PM\nSER te wes TY LN\nIND Colts | Moneyline\nSom SUI hp fa AE Nile eS UL\nCLE Browns @ BAL Ravens * Sun 1:00 PM\nBAL Ravens | Moneyline\n+$1\n+$5\n0\nEnter Wager Amount\n$20.00 pays $130.29'], now);
+assert.deepEqual([b.stake, b.odds, b.count, b.nBets, dkLegs(b)], [null, 551, 2, 1, ['ml|IND Colts||CIN Bengals|IND Colts|26', 'ml|BAL Ravens||CLE Browns|BAL Ravens|27']]);
+b = parseSlip(['& Receipt 1 of 1 Bets Placed\nBet Placed\n2 Pick Parlay cashout 0) +551\nIND Colts\nMoneyline\nBAL Ravens\nMoneyline\nCLE Browns @ BAL Ravens ¢ Sun 1:00 PM\nWager Amount: $0.25\nTotal Payout: $1.62\nDec 24, 2026, 7:55:15 AM DK111111111111111111\nKeep Picks\nin Betslip',
+  '& Receipt\n1 of 1 Bets Placed\nBet Placed\n2 Pick Parlay\nCash out ®\n+551\nIND Colts\nMoneyline\nALA ad\nCIN Bengals @ IND Colts » Sat 4:30 PM\nLeigh gill) 1g A ALS A noha Ath\nBAL Ravens\nMoneyline\npod Sh ALARA Gl sap ER in AACA LJ 4 SLES ES AER)\nCLE Browns @ BAL Ravens ¢ Sun 1:00 PM\nWager Amount:\n$0.25\nTotal Payout:\n$1.62\nDec 24, 2026, 7:55:15 AM DK111111111111111111\nKeep Picks\nin Betslip'], now);
+assert.deepEqual([b.stake, b.odds, b.count, b.ref, dkLegs(b)], [0.25, 551, 2, 'DK111111111111111111', ['ml|IND Colts||CIN Bengals|IND Colts|26', 'ml|BAL Ravens||CLE Browns|BAL Ravens|27']]);
+const act = 'My Activity\nBets Trades Pick\'Em Horse Bets Betting Groups\n> Cash Out Live Settl\n2 Pick Parlay | +551 Open\nIND Colts, BAL Ravens\nWager: $0.25 | To Pay: $1.62\nCash Out $0.25 (\nov IND Colts 220\nMoneyline\n{@ CIN Sat 4:30 PM IND ©\n-155\nBAL Ravens\nO )\nMoneyline\n@ CLE Sun 1:00 PM BAL ==\n< Share @ Track on Lock... Hide Legs ~\nBet Bet ID: DK111111111111111111 Placed: Dec 24, 2026, 7:55:15 AM\nJ Pittsburgh | +45600 +56250 Open\nACC Regular Season Conference Winner 2026-27\nHome Live My Activity Casino Rewards';
+const act2 = 'My Activity\nBets Trades Pick\'Em Horse Bets\nBetting Groups\n2 Pick Parlay | +551\nOpen\nIND Colts, BAL Ravens\nWager: $0.25 | To Pay: $1.62\nIND Colts\n+296\nco U\nMoneyline\n3\nCIN\nSat 4:30 PM\nIND ©\nBAL Ravens\nS155)\nOo =\nMoneyline\n& CLE\nSun 1:00 PM\nBAL ==\n< Share\nHide Legs ~\nBet\nBet ID: DK111111111111111111\nPlaced: Dec 24, 2026, 7:55:15 AM\nPittsburgh | +45600 +56250\nOpen\nACC Regular Season Conference Winner 2026-27';
+const open = ['ml|IND Colts|296|CIN|IND Colts|26', 'ml|BAL Ravens|-155|CLE|BAL Ravens|27'];
+b = parseSlip([act, act2], now);
+assert.deepEqual([b.stake, b.odds, b.count, b.nBets, b.warn, dkLegs(b)], [0.25, 551, 2, 1, [], open]);
+assert.deepEqual(dkLegs(parseSlip([act], now)), open); // the Colts price worked out from the other two
+assert.ok(teamScore('WAS', { full: 'Washington Commanders', name: 'Commanders', abbr: 'WSH' }) && !teamScore('WAS', { full: 'Dallas Cowboys', name: 'Cowboys', abbr: 'DAL' }));
 console.log('ok');
